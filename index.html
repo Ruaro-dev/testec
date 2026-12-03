@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chat do Grupo</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ===== Tela de login ===== -->
+  <main id="tela-login" class="tela">
+    <form id="form-login" class="cartao-login" autocomplete="on">
+      <div class="logo">💬</div>
+      <h1>Chat do Grupo</h1>
+      <p class="sub">Entre com seu usuário e senha</p>
+
+      <label for="login-usuario">Usuário</label>
+      <input id="login-usuario" name="username" type="text" autocomplete="username"
+             placeholder="ex.: silveira" required />
+
+      <label for="login-senha">Senha</label>
+      <input id="login-senha" name="password" type="password" autocomplete="current-password"
+             placeholder="Sua senha" required />
+
+      <button type="submit" id="btn-entrar">Entrar</button>
+      <p id="login-erro" class="erro" role="alert" hidden></p>
+    </form>
+  </main>
+
+  <!-- ===== Tela do chat ===== -->
+  <div id="tela-chat" class="tela chat" hidden>
+    <header class="topo">
+      <div class="topo-info">
+        <strong>Chat do Grupo</strong>
+        <span id="topo-membros" class="membros"></span>
+      </div>
+      <div class="topo-usuario">
+        <span id="topo-nome"></span>
+        <button id="btn-sair" class="btn-sec" type="button">Sair</button>
+      </div>
+    </header>
+
+    <section id="mensagens" class="mensagens" aria-live="polite">
+      <p id="msg-vazio" class="vazio">Nenhuma mensagem ainda. Diga olá! 👋</p>
+    </section>
+
+    <div id="previa-arquivo" class="previa-arquivo" hidden>
+      <span id="previa-nome"></span>
+      <button id="btn-remover-arquivo" type="button" class="btn-icone" title="Remover anexo">✕</button>
+    </div>
+
+    <form id="form-msg" class="composer" autocomplete="off">
+      <input id="input-arquivo" type="file" hidden />
+      <button id="btn-anexar" type="button" class="btn-icone grande" title="Anexar arquivo">📎</button>
+      <textarea id="input-texto" rows="1" placeholder="Digite uma mensagem…" maxlength="4000"></textarea>
+      <button id="btn-enviar" type="submit" class="btn-enviar">Enviar</button>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="script.js"></script>
+</body>
+</html>

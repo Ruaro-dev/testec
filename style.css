@@ -1,0 +1,307 @@
+:root {
+  --bg: #0f1419;
+  --painel: #172029;
+  --painel-2: #1f2b36;
+  --borda: #2a3846;
+  --texto: #e8eef4;
+  --texto-suave: #8fa1b3;
+  --destaque: #2fb67c;
+  --destaque-hover: #27a06c;
+  --minha: #1d5c45;
+  --outra: #223140;
+  --erro: #ff6b6b;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--texto);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+[hidden] { display: none !important; }
+
+.tela { min-height: 100%; }
+
+/* ===== Login ===== */
+#tela-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cartao-login {
+  width: 100%;
+  max-width: 360px;
+  background: var(--painel);
+  border: 1px solid var(--borda);
+  border-radius: 16px;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cartao-login .logo { font-size: 40px; text-align: center; }
+.cartao-login h1 { margin: 0; text-align: center; font-size: 22px; }
+.cartao-login .sub { margin: 0 0 12px; text-align: center; color: var(--texto-suave); font-size: 14px; }
+.cartao-login label { font-size: 13px; color: var(--texto-suave); margin-top: 6px; }
+
+input[type="text"],
+input[type="password"],
+textarea {
+  width: 100%;
+  background: var(--painel-2);
+  color: var(--texto);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  padding: 11px 12px;
+  font: inherit;
+  outline: none;
+}
+
+input:focus, textarea:focus { border-color: var(--destaque); }
+
+button { font: inherit; cursor: pointer; }
+
+#btn-entrar {
+  margin-top: 14px;
+  background: var(--destaque);
+  color: #06241a;
+  font-weight: 600;
+  border: 0;
+  border-radius: 10px;
+  padding: 12px;
+}
+#btn-entrar:hover { background: var(--destaque-hover); }
+#btn-entrar:disabled { opacity: .6; cursor: default; }
+
+.erro { color: var(--erro); font-size: 14px; margin: 6px 0 0; text-align: center; }
+
+/* ===== Chat ===== */
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: 900px;
+  margin: 0 auto;
+  background: var(--painel);
+  border-left: 1px solid var(--borda);
+  border-right: 1px solid var(--borda);
+}
+
+.topo {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--painel-2);
+  border-bottom: 1px solid var(--borda);
+}
+
+.topo-info { display: flex; flex-direction: column; min-width: 0; }
+.membros {
+  font-size: 12px;
+  color: var(--texto-suave);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topo-usuario { display: flex; align-items: center; gap: 10px; font-size: 14px; flex-shrink: 0; }
+
+.btn-sec {
+  background: transparent;
+  color: var(--texto);
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+.btn-sec:hover { background: var(--borda); }
+
+.mensagens {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 14px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vazio { margin: auto; color: var(--texto-suave); }
+
+.dia {
+  align-self: center;
+  background: var(--painel-2);
+  color: var(--texto-suave);
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin: 8px 0 4px;
+}
+
+.msg {
+  max-width: min(78%, 560px);
+  padding: 7px 10px 5px;
+  border-radius: 12px;
+  background: var(--outra);
+  align-self: flex-start;
+  word-break: break-word;
+  position: relative;
+}
+.msg.minha {
+  background: var(--minha);
+  align-self: flex-end;
+}
+
+.msg .autor {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--destaque);
+  margin-bottom: 2px;
+}
+
+.msg .texto { white-space: pre-wrap; }
+
+.msg .meta {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--texto-suave);
+}
+
+.msg .apagar {
+  background: none;
+  border: 0;
+  color: var(--texto-suave);
+  padding: 0;
+  font-size: 11px;
+  opacity: 0;
+}
+.msg:hover .apagar, .msg:focus-within .apagar { opacity: 1; }
+.msg .apagar:hover { color: var(--erro); }
+
+@media (hover: none) { .msg .apagar { opacity: .7; } }
+
+.msg img.anexo-img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 8px;
+  margin: 3px 0;
+  cursor: zoom-in;
+}
+
+.msg video.anexo-video, .msg audio.anexo-audio {
+  display: block;
+  max-width: 100%;
+  margin: 3px 0;
+  border-radius: 8px;
+}
+
+.anexo-arquivo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, .22);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 3px 0;
+  color: var(--texto);
+  text-decoration: none;
+}
+.anexo-arquivo:hover { background: rgba(0, 0, 0, .35); }
+.anexo-arquivo .icone { font-size: 22px; }
+.anexo-arquivo .nome { font-size: 14px; word-break: break-all; }
+.anexo-arquivo .tam { font-size: 11px; color: var(--texto-suave); }
+
+/* ===== Composer ===== */
+.previa-arquivo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--painel-2);
+  border-top: 1px solid var(--borda);
+  font-size: 14px;
+}
+.previa-arquivo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--painel-2);
+  border-top: 1px solid var(--borda);
+}
+
+.composer textarea {
+  resize: none;
+  max-height: 140px;
+  border-radius: 18px;
+}
+
+.btn-icone {
+  background: transparent;
+  border: 0;
+  color: var(--texto);
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.btn-icone:hover { background: var(--borda); }
+.btn-icone.grande { font-size: 22px; padding: 6px 8px; }
+
+.btn-enviar {
+  background: var(--destaque);
+  color: #06241a;
+  font-weight: 600;
+  border: 0;
+  border-radius: 18px;
+  padding: 10px 18px;
+}
+.btn-enviar:hover { background: var(--destaque-hover); }
+.btn-enviar:disabled { opacity: .6; cursor: default; }
+
+.composer.arrastando { outline: 2px dashed var(--destaque); outline-offset: -4px; }
+
+/* ===== Toast ===== */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  background: #000c;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  max-width: 90%;
+  z-index: 10;
+}
+
+/* ===== Visualizador de imagem ===== */
+.visualizador {
+  position: fixed;
+  inset: 0;
+  background: #000d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+  cursor: zoom-out;
+}
+.visualizador img { max-width: 94vw; max-height: 92vh; border-radius: 6px; }
