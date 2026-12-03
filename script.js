@@ -19,6 +19,10 @@ const telaLogin = $("tela-login");
 const telaChat = $("tela-chat");
 const formLogin = $("form-login");
 const gradeUsuarios = $("grade-usuarios");
+const loginUsuario = $("login-usuario");
+const listaUsuarios = $("lista-usuarios");
+const statusServidor = $("status-servidor");
+const statusTexto = $("status-texto");
 const loginSenha = $("login-senha");
 const loginErro = $("login-erro");
 const btnEntrar = $("btn-entrar");
@@ -61,7 +65,63 @@ if (!window.supabase || !window.supabase.createClient) {
   throw new Error("supabase-js não carregou");
 }
 
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// Armazenamento à prova de falhas: se o navegador bloquear o localStorage
+// (modo privado, prévia em iframe, etc.) usa a memória e o login continua funcionando.
+function criarArmazenamento() {
+  const memoria = new Map();
+  let ls = null;
+  try {
+    ls = window.localStorage;
+    ls.setItem("__teste", "1");
+    ls.removeItem("__teste");
+  } catch (_) {
+    ls = null;
+  }
+  return {
+    getItem(k) {
+      try { if (ls) return ls.getItem(k); } catch (_) {}
+      return memoria.has(k) ? memoria.get(k) : null;
+    },
+    setItem(k, v) {
+      try { if (ls) return ls.setItem(k, v); } catch (_) {}
+      memoria.set(k, v);
+    },
+    removeItem(k) {
+      try { if (ls) return ls.removeItem(k); } catch (_) {}
+      memoria.delete(k);
+    },
+  };
+}
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    storage: criarArmazenamento(),
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: false,
+    // Sem navigator.locks: evita travar o login em navegadores/prévias restritos
+    lock: async (_nome, _tempo, fn) => await fn(),
+  },
+});
+
+/* Indicador de conexão com o servidor (aparece na tela de login) */
+async function checarServidor() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/health`, {
+      headers: { apikey: SUPABASE_KEY },
+      signal: ctrl.signal,
+    });
+    statusServidor.dataset.estado = r.status < 500 ? "ok" : "falha";
+    statusTexto.textContent = r.status < 500 ? "Servidor conectado" : "Servidor indisponível no momento";
+  } catch (err) {
+    statusServidor.dataset.estado = "falha";
+    statusTexto.textContent = "Sem conexão com o servidor — confira a internet e se o site abriu por https";
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /* ---------- Estado ---------- */
 let usuario = null;            // { id, nome }
@@ -208,20 +268,45 @@ function montarGradeUsuarios() {
   });
 }
 
-function escolherUsuario(nome) {
-  usuarioEscolhido = nome;
-  loginErro.hidden = true;
+// Acha o usuário da lista a partir do que foi digitado (ignora acento e maiúscula)
+function acharUsuario(texto) {
+  const n = normalizar(texto || "");
+  if (!n) return null;
+  return USUARIOS.find((u) => normalizar(u) === n) || null;
+}
+
+function marcarChips(nome) {
   gradeUsuarios.querySelectorAll(".chip-usuario").forEach((b) =>
     b.setAttribute("aria-checked", String(b.dataset.nome === nome))
   );
+}
+
+function escolherUsuario(nome) {
+  usuarioEscolhido = nome;
+  loginUsuario.value = nome;
+  loginErro.hidden = true;
+  marcarChips(nome);
   loginSenha.focus();
 }
+
+loginUsuario.addEventListener("input", () => {
+  usuarioEscolhido = acharUsuario(loginUsuario.value);
+  marcarChips(usuarioEscolhido);
+});
+loginUsuario.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    loginSenha.focus();
+  }
+});
 
 formLogin.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginErro.hidden = true;
 
-  if (!usuarioEscolhido) return erroLogin("Escolha quem você é primeiro.");
+  usuarioEscolhido = acharUsuario(loginUsuario.value);
+  if (!loginUsuario.value.trim()) return erroLogin("Digite seu usuário ou toque no seu nome.");
+  if (!usuarioEscolhido) return erroLogin(`Usuário não encontrado. Use um destes: ${USUARIOS.join(", ")}.`);
   if (!loginSenha.value) return erroLogin("Digite a senha.");
 
   btnEntrar.disabled = true;
@@ -229,7 +314,13 @@ formLogin.addEventListener("submit", async (e) => {
 
   try {
     const email = normalizar(usuarioEscolhido) + DOMINIO;
-    const { error } = await db.auth.signInWithPassword({ email, password: loginSenha.value });
+    const limite = new Promise((_, rejeitar) =>
+      setTimeout(() => rejeitar(new Error("tempo esgotado")), 20000)
+    );
+    const { error } = await Promise.race([
+      db.auth.signInWithPassword({ email, password: loginSenha.value }),
+      limite,
+    ]);
     if (error) {
       console.error("Erro de login:", error);
       erroLogin(/invalid login/i.test(error.message) ? "Senha incorreta." : `Não foi possível entrar: ${error.message}`);
@@ -239,7 +330,12 @@ formLogin.addEventListener("submit", async (e) => {
     await iniciarChat();
   } catch (err) {
     console.error(err);
-    erroLogin(`Erro inesperado: ${err.message || err}`);
+    const msg = String(err.message || err);
+    erroLogin(
+      /failed to fetch|network|load failed|tempo esgotado/i.test(msg)
+        ? "Sem resposta do servidor. Confira a internet, desative bloqueadores e recarregue a página."
+        : `Erro inesperado: ${msg}`
+    );
   } finally {
     btnEntrar.disabled = false;
     btnEntrar.textContent = "Entrar";
@@ -779,6 +875,12 @@ document.addEventListener("keydown", (e) => {
 
 (async function init() {
   montarGradeUsuarios();
+  USUARIOS.forEach((nome) => {
+    const o = document.createElement("option");
+    o.value = nome;
+    listaUsuarios.appendChild(o);
+  });
+  checarServidor();
   try {
     const { data } = await db.auth.getSession();
     if (data?.session) await iniciarChat();
