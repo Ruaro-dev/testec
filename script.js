@@ -7,40 +7,77 @@ const SUPABASE_KEY = "sb_publishable_vAR5k4aH3y-MzP8IQHOHtw_d2z2Godb";
 const BUCKET = "chat-arquivos";
 const DOMINIO = "@chat-testec.app";
 const LIMITE_ARQUIVO = 50 * 1024 * 1024; // 50 MB
+const AGRUPAR_MS = 5 * 60 * 1000;        // mensagens seguidas do mesmo autor
+const TITULO = "Chat do Grupo";
 
-const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// Usuários do grupo (nomes públicos; a senha fica só no Supabase)
+const USUARIOS = ["Silveira", "Alex", "Dudi", "João", "Ladislau", "Samuel", "Rafael", "Michel"];
 
 /* ---------- Elementos ---------- */
 const $ = (id) => document.getElementById(id);
 const telaLogin = $("tela-login");
 const telaChat = $("tela-chat");
 const formLogin = $("form-login");
-const loginUsuario = $("login-usuario");
+const gradeUsuarios = $("grade-usuarios");
 const loginSenha = $("login-senha");
 const loginErro = $("login-erro");
 const btnEntrar = $("btn-entrar");
-const topoNome = $("topo-nome");
-const topoMembros = $("topo-membros");
+const lateral = $("lateral");
+const fundoLateral = $("fundo-lateral");
+const btnMenu = $("btn-menu");
+const btnFecharLateral = $("btn-fechar-lateral");
+const listaMembros = $("lista-membros");
+const contadorOnline = $("contador-online");
+const euAvatar = $("eu-avatar");
+const euNome = $("eu-nome");
+const topoSub = $("topo-sub");
 const btnSair = $("btn-sair");
 const listaMsgs = $("mensagens");
 const msgVazio = $("msg-vazio");
+const btnDescer = $("btn-descer");
+const descerNovas = $("descer-novas");
+const overlayDrop = $("overlay-drop");
 const formMsg = $("form-msg");
 const inputTexto = $("input-texto");
 const inputArquivo = $("input-arquivo");
 const btnAnexar = $("btn-anexar");
 const btnEnviar = $("btn-enviar");
 const previaArquivo = $("previa-arquivo");
+const previaMiniatura = $("previa-miniatura");
 const previaNome = $("previa-nome");
+const previaTam = $("previa-tam");
 const btnRemoverArquivo = $("btn-remover-arquivo");
 const toast = $("toast");
 
+/* ---------- Erros visíveis ---------- */
+function erroLogin(texto) {
+  loginErro.textContent = texto;
+  loginErro.hidden = false;
+}
+
+if (!window.supabase || !window.supabase.createClient) {
+  erroLogin("Não foi possível carregar a biblioteca do Supabase. Verifique a internet, desative bloqueadores de anúncio e recarregue a página.");
+  btnEntrar.disabled = true;
+  throw new Error("supabase-js não carregou");
+}
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
 /* ---------- Estado ---------- */
-let usuario = null;          // { id, nome }
-let arquivoPendente = null;  // File
-let canal = null;            // canal realtime
+let usuario = null;            // { id, nome }
+let perfis = [];               // [{ id, nome }]
+let online = new Set();        // ids online (presence)
+let usuarioEscolhido = null;   // nome escolhido no login
+let arquivoPendente = null;    // File
+let urlMiniatura = null;
+let canal = null;
+let enviando = false;
+let ultimoDia = "";
+let ultimaMsg = null;          // { user_id, data }
+let novasAbaixo = 0;
+let naoLidas = 0;
 const idsRenderizados = new Set();
 const urlsAssinadas = new Map(); // path -> { url, expira }
-let ultimoDia = "";
 
 /* ---------- Utilidades ---------- */
 function normalizar(nome) {
@@ -69,12 +106,13 @@ function formatarTamanho(bytes) {
 function nomeSeguro(nome) {
   const partes = nome.split(".");
   const ext = partes.length > 1 ? "." + partes.pop().replace(/[^a-zA-Z0-9]/g, "").slice(0, 10) : "";
-  const base = partes
-    .join(".")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-zA-Z0-9_-]+/g, "_")
-    .slice(0, 80) || "arquivo";
+  const base =
+    partes
+      .join(".")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .slice(0, 80) || "arquivo";
   return base + ext;
 }
 
@@ -85,16 +123,65 @@ function iconeArquivo(tipo = "", nome = "") {
   if (tipo.includes("sheet") || /\.(xlsx?|csv)$/.test(n)) return "📊";
   if (tipo.includes("word") || /\.(docx?|odt|txt|rtf)$/.test(n)) return "📄";
   if (tipo.includes("presentation") || /\.(pptx?)$/.test(n)) return "📽️";
+  if (tipo.startsWith("audio/")) return "🎵";
+  if (tipo.startsWith("video/")) return "🎬";
   return "📎";
+}
+
+function matizDoNome(nome) {
+  const i = USUARIOS.findIndex((u) => normalizar(u) === normalizar(nome));
+  if (i >= 0) return (i * 47 + 12) % 360;
+  let h = 0;
+  for (const c of nome) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+function criarAvatar(nome, extra = "") {
+  const el = document.createElement("div");
+  el.className = "avatar " + extra;
+  const h = matizDoNome(nome);
+  el.style.background = `linear-gradient(135deg, hsl(${h} 62% 50%), hsl(${(h + 30) % 360} 62% 38%))`;
+  el.textContent = nome.trim().charAt(0).toUpperCase();
+  el.title = nome;
+  return el;
+}
+
+function pertoDoFim() {
+  return listaMsgs.scrollHeight - listaMsgs.scrollTop - listaMsgs.clientHeight < 140;
 }
 
 function rolarParaFim(suave = false) {
   listaMsgs.scrollTo({ top: listaMsgs.scrollHeight, behavior: suave ? "smooth" : "auto" });
 }
 
-function pertoDoFim() {
-  return listaMsgs.scrollHeight - listaMsgs.scrollTop - listaMsgs.clientHeight < 120;
+function atualizarBotaoDescer() {
+  const longe = !pertoDoFim();
+  btnDescer.hidden = !longe;
+  if (!longe) {
+    novasAbaixo = 0;
+    descerNovas.textContent = "";
+  }
 }
+
+function rotuloDia(data) {
+  const hoje = new Date();
+  const ontem = new Date();
+  ontem.setDate(hoje.getDate() - 1);
+  if (data.toDateString() === hoje.toDateString()) return "Hoje";
+  if (data.toDateString() === ontem.toDateString()) return "Ontem";
+  return data.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
+}
+
+function atualizarTitulo() {
+  document.title = naoLidas > 0 ? `(${naoLidas}) ${TITULO}` : TITULO;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    naoLidas = 0;
+    atualizarTitulo();
+  }
+});
 
 async function urlDoArquivo(path) {
   const cache = urlsAssinadas.get(path);
@@ -105,28 +192,61 @@ async function urlDoArquivo(path) {
   return data.signedUrl;
 }
 
-/* ---------- Login ---------- */
+/* ---------- Login: escolha de usuário ---------- */
+function montarGradeUsuarios() {
+  gradeUsuarios.innerHTML = "";
+  USUARIOS.forEach((nome) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip-usuario";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", "false");
+    b.dataset.nome = nome;
+    b.append(criarAvatar(nome), Object.assign(document.createElement("span"), { textContent: nome }));
+    b.addEventListener("click", () => escolherUsuario(nome));
+    gradeUsuarios.appendChild(b);
+  });
+}
+
+function escolherUsuario(nome) {
+  usuarioEscolhido = nome;
+  loginErro.hidden = true;
+  gradeUsuarios.querySelectorAll(".chip-usuario").forEach((b) =>
+    b.setAttribute("aria-checked", String(b.dataset.nome === nome))
+  );
+  loginSenha.focus();
+}
+
 formLogin.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginErro.hidden = true;
+
+  if (!usuarioEscolhido) return erroLogin("Escolha quem você é primeiro.");
+  if (!loginSenha.value) return erroLogin("Digite a senha.");
+
   btnEntrar.disabled = true;
   btnEntrar.textContent = "Entrando…";
 
-  const email = normalizar(loginUsuario.value) + DOMINIO;
-  const { error } = await db.auth.signInWithPassword({ email, password: loginSenha.value });
-
-  btnEntrar.disabled = false;
-  btnEntrar.textContent = "Entrar";
-
-  if (error) {
-    loginErro.textContent = "Usuário ou senha incorretos.";
-    loginErro.hidden = false;
-    return;
+  try {
+    const email = normalizar(usuarioEscolhido) + DOMINIO;
+    const { error } = await db.auth.signInWithPassword({ email, password: loginSenha.value });
+    if (error) {
+      console.error("Erro de login:", error);
+      erroLogin(/invalid login/i.test(error.message) ? "Senha incorreta." : `Não foi possível entrar: ${error.message}`);
+      return;
+    }
+    loginSenha.value = "";
+    await iniciarChat();
+  } catch (err) {
+    console.error(err);
+    erroLogin(`Erro inesperado: ${err.message || err}`);
+  } finally {
+    btnEntrar.disabled = false;
+    btnEntrar.textContent = "Entrar";
   }
-  loginSenha.value = "";
-  await iniciarChat();
 });
 
+/* ---------- Sair ---------- */
 btnSair.addEventListener("click", async () => {
   await db.auth.signOut();
   encerrarChat();
@@ -138,16 +258,22 @@ function encerrarChat() {
     canal = null;
   }
   usuario = null;
+  perfis = [];
+  online = new Set();
   arquivoPendente = null;
   idsRenderizados.clear();
   urlsAssinadas.clear();
   ultimoDia = "";
-  listaMsgs.querySelectorAll(".msg, .dia").forEach((el) => el.remove());
+  ultimaMsg = null;
+  novasAbaixo = 0;
+  naoLidas = 0;
+  atualizarTitulo();
+  listaMsgs.querySelectorAll(".linha, .dia").forEach((el) => el.remove());
   msgVazio.hidden = false;
   atualizarPrevia();
+  fecharLateral();
   telaChat.hidden = true;
   telaLogin.hidden = false;
-  loginUsuario.focus();
 }
 
 /* ---------- Início do chat ---------- */
@@ -156,27 +282,30 @@ async function iniciarChat() {
   const user = sessao?.session?.user;
   if (!user) return encerrarChat();
 
-  const { data: perfis, error } = await db.from("chat_perfis").select("id, nome").order("nome");
+  const { data, error } = await db.from("chat_perfis").select("id, nome").order("nome");
   if (error) {
-    mostrarToast("Erro ao carregar o grupo.");
+    console.error(error);
+    erroLogin(`Erro ao carregar o grupo: ${error.message}`);
     return;
   }
+  perfis = data;
   const eu = perfis.find((p) => p.id === user.id);
   if (!eu) {
-    mostrarToast("Este usuário não faz parte do grupo.");
+    erroLogin("Este usuário não faz parte do grupo.");
     await db.auth.signOut();
     return encerrarChat();
   }
 
   usuario = { id: user.id, nome: eu.nome };
-  topoNome.textContent = eu.nome;
-  topoMembros.textContent = perfis.map((p) => p.nome).join(", ");
+  euNome.textContent = eu.nome;
+  euAvatar.replaceChildren(criarAvatar(eu.nome));
+  renderizarMembros();
 
   telaLogin.hidden = true;
   telaChat.hidden = false;
 
   await carregarMensagens();
-  assinarRealtime();
+  assinarCanal();
   inputTexto.focus();
 }
 
@@ -188,34 +317,127 @@ async function carregarMensagens() {
     .limit(200);
 
   if (error) {
+    console.error(error);
     mostrarToast("Erro ao carregar mensagens.");
     return;
   }
-  listaMsgs.querySelectorAll(".msg, .dia").forEach((el) => el.remove());
+  listaMsgs.querySelectorAll(".linha, .dia").forEach((el) => el.remove());
   idsRenderizados.clear();
   ultimoDia = "";
+  ultimaMsg = null;
   data.reverse().forEach((m) => renderizarMensagem(m));
   rolarParaFim();
+  atualizarBotaoDescer();
 }
 
-function assinarRealtime() {
+/* ---------- Realtime + presença ---------- */
+function assinarCanal() {
   if (canal) db.removeChannel(canal);
+
   canal = db
-    .channel("chat-grupo")
+    .channel("chat-grupo", { config: { presence: { key: usuario.id } } })
+    .on("presence", { event: "sync" }, () => {
+      online = new Set(Object.keys(canal.presenceState()));
+      renderizarMembros();
+    })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_mensagens" }, (payload) => {
-      const manter = pertoDoFim() || payload.new.user_id === usuario?.id;
-      renderizarMensagem(payload.new);
-      if (manter) rolarParaFim(true);
+      const m = payload.new;
+      const minha = m.user_id === usuario?.id;
+      const manter = pertoDoFim() || minha;
+      const jaExistia = idsRenderizados.has(m.id);
+      renderizarMensagem(m);
+      if (jaExistia) return;
+      if (manter) {
+        rolarParaFim(true);
+      } else {
+        novasAbaixo++;
+        descerNovas.textContent = String(novasAbaixo);
+        btnDescer.hidden = false;
+      }
+      if (!minha && document.hidden) {
+        naoLidas++;
+        atualizarTitulo();
+      }
     })
     .on("postgres_changes", { event: "DELETE", schema: "public", table: "chat_mensagens" }, (payload) => {
       const el = listaMsgs.querySelector(`[data-id="${payload.old.id}"]`);
       if (el) el.remove();
       idsRenderizados.delete(payload.old.id);
     })
-    .subscribe();
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        await canal.track({ nome: usuario.nome, em: new Date().toISOString() });
+      }
+    });
 }
 
-/* ---------- Renderização ---------- */
+function renderizarMembros() {
+  const ordenados = [...perfis].sort((a, b) => {
+    const oa = online.has(a.id) || a.id === usuario?.id;
+    const ob = online.has(b.id) || b.id === usuario?.id;
+    if (oa !== ob) return oa ? -1 : 1;
+    return a.nome.localeCompare(b.nome, "pt-BR");
+  });
+
+  listaMembros.replaceChildren();
+  let qtdOnline = 0;
+
+  ordenados.forEach((p) => {
+    const estaOnline = online.has(p.id) || p.id === usuario?.id;
+    if (estaOnline) qtdOnline++;
+
+    const li = document.createElement("li");
+    li.className = "membro " + (estaOnline ? "online" : "offline");
+
+    const av = criarAvatar(p.nome);
+    const ponto = document.createElement("span");
+    ponto.className = "pontinho";
+    av.appendChild(ponto);
+
+    const info = document.createElement("div");
+    info.className = "membro-info";
+    const nome = document.createElement("span");
+    nome.className = "nome";
+    nome.textContent = p.nome + (p.id === usuario?.id ? " (você)" : "");
+    const status = document.createElement("span");
+    status.className = "status";
+    status.textContent = estaOnline ? "online" : "offline";
+    info.append(nome, status);
+
+    li.append(av, info);
+    listaMembros.appendChild(li);
+  });
+
+  contadorOnline.textContent = `· ${qtdOnline} online`;
+  topoSub.textContent = `${perfis.length} membros · ${qtdOnline} online`;
+}
+
+/* ---------- Renderização das mensagens ---------- */
+function linkificar(container, texto) {
+  const re = /(https?:\/\/[^\s<]+)/g;
+  let ultimo = 0;
+  let m;
+  while ((m = re.exec(texto)) !== null) {
+    if (m.index > ultimo) container.append(texto.slice(ultimo, m.index));
+    let url = m[0];
+    let resto = "";
+    const fim = url.match(/[.,;:!?)\]]+$/);
+    if (fim) {
+      resto = fim[0];
+      url = url.slice(0, -resto.length);
+    }
+    const a = document.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = url;
+    container.appendChild(a);
+    if (resto) container.append(resto);
+    ultimo = m.index + m[0].length;
+  }
+  if (ultimo < texto.length) container.append(texto.slice(ultimo));
+}
+
 function renderizarMensagem(m) {
   if (idsRenderizados.has(m.id)) return;
   idsRenderizados.add(m.id);
@@ -225,35 +447,54 @@ function renderizarMensagem(m) {
   const chaveDia = data.toDateString();
   if (chaveDia !== ultimoDia) {
     ultimoDia = chaveDia;
+    ultimaMsg = null;
     const sep = document.createElement("div");
     sep.className = "dia";
-    sep.textContent = data.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
+    sep.textContent = rotuloDia(data);
     listaMsgs.appendChild(sep);
   }
 
   const minha = m.user_id === usuario?.id;
-  const el = document.createElement("div");
-  el.className = "msg" + (minha ? " minha" : "");
-  el.dataset.id = m.id;
+  const continuacao =
+    ultimaMsg && ultimaMsg.user_id === m.user_id && data - ultimaMsg.data < AGRUPAR_MS;
+  ultimaMsg = { user_id: m.user_id, data };
+
+  const linha = document.createElement("div");
+  linha.className = "linha" + (minha ? " minha" : "") + (continuacao ? " continuacao" : "");
+  linha.dataset.id = m.id;
 
   if (!minha) {
+    if (continuacao) {
+      const esp = document.createElement("div");
+      esp.className = "avatar-espaco";
+      linha.appendChild(esp);
+    } else {
+      linha.appendChild(criarAvatar(m.autor));
+    }
+  }
+
+  const bolha = document.createElement("div");
+  bolha.className = "bolha";
+
+  if (!minha && !continuacao) {
     const autor = document.createElement("div");
     autor.className = "autor";
     autor.textContent = m.autor;
-    el.appendChild(autor);
+    autor.style.color = `hsl(${matizDoNome(m.autor)} 75% 70%)`;
+    bolha.appendChild(autor);
   }
 
   if (m.arquivo_path) {
-    const bloco = document.createElement("div");
-    el.appendChild(bloco);
-    montarAnexo(bloco, m);
+    const blocoAnexo = document.createElement("div");
+    bolha.appendChild(blocoAnexo);
+    montarAnexo(blocoAnexo, m);
   }
 
   if (m.conteudo) {
     const texto = document.createElement("div");
     texto.className = "texto";
-    texto.textContent = m.conteudo;
-    el.appendChild(texto);
+    linkificar(texto, m.conteudo);
+    bolha.appendChild(texto);
   }
 
   const meta = document.createElement("div");
@@ -270,15 +511,16 @@ function renderizarMensagem(m) {
     apagar.addEventListener("click", () => apagarMensagem(m));
     meta.appendChild(apagar);
   }
-  el.appendChild(meta);
+  bolha.appendChild(meta);
 
-  listaMsgs.appendChild(el);
+  linha.appendChild(bolha);
+  listaMsgs.appendChild(linha);
 }
 
 async function montarAnexo(bloco, m) {
   const tipo = m.arquivo_tipo || "";
-  const url = await urlDoArquivo(m.arquivo_path);
   const rolar = pertoDoFim();
+  const url = await urlDoArquivo(m.arquivo_path);
 
   if (!url) {
     bloco.textContent = "⚠️ Arquivo indisponível";
@@ -289,15 +531,16 @@ async function montarAnexo(bloco, m) {
     const img = document.createElement("img");
     img.className = "anexo-img";
     img.alt = m.arquivo_nome || "imagem";
-    img.src = url;
     img.addEventListener("load", () => rolar && rolarParaFim());
     img.addEventListener("click", () => abrirImagem(url));
+    img.src = url;
     bloco.appendChild(img);
   } else if (tipo.startsWith("video/")) {
     const v = document.createElement("video");
     v.className = "anexo-video";
     v.controls = true;
     v.preload = "metadata";
+    v.addEventListener("loadedmetadata", () => rolar && rolarParaFim());
     v.src = url;
     bloco.appendChild(v);
   } else if (tipo.startsWith("audio/")) {
@@ -329,6 +572,7 @@ async function montarAnexo(bloco, m) {
 
     link.append(icone, info);
     bloco.appendChild(link);
+    if (rolar) rolarParaFim();
   }
 }
 
@@ -338,16 +582,14 @@ function abrirImagem(url) {
   const img = document.createElement("img");
   img.src = url;
   fundo.appendChild(img);
-  fundo.addEventListener("click", () => fundo.remove());
-  document.addEventListener(
-    "keydown",
-    function fechar(e) {
-      if (e.key === "Escape") {
-        fundo.remove();
-        document.removeEventListener("keydown", fechar);
-      }
-    }
-  );
+
+  const fechar = () => {
+    fundo.remove();
+    document.removeEventListener("keydown", aoTeclar);
+  };
+  const aoTeclar = (e) => e.key === "Escape" && fechar();
+  fundo.addEventListener("click", fechar);
+  document.addEventListener("keydown", aoTeclar);
   document.body.appendChild(fundo);
 }
 
@@ -361,15 +603,52 @@ async function apagarMensagem(m) {
   idsRenderizados.delete(m.id);
 }
 
-/* ---------- Envio ---------- */
+/* ---------- Rolagem ---------- */
+listaMsgs.addEventListener("scroll", atualizarBotaoDescer);
+btnDescer.addEventListener("click", () => {
+  rolarParaFim(true);
+  novasAbaixo = 0;
+  descerNovas.textContent = "";
+});
+
+/* ---------- Menu lateral (mobile) ---------- */
+function abrirLateral() {
+  lateral.classList.add("aberta");
+  fundoLateral.hidden = false;
+}
+function fecharLateral() {
+  lateral.classList.remove("aberta");
+  fundoLateral.hidden = true;
+}
+btnMenu.addEventListener("click", abrirLateral);
+btnFecharLateral.addEventListener("click", fecharLateral);
+fundoLateral.addEventListener("click", fecharLateral);
+
+/* ---------- Anexos ---------- */
 function atualizarPrevia() {
-  if (arquivoPendente) {
-    previaNome.textContent = `📎 ${arquivoPendente.name} (${formatarTamanho(arquivoPendente.size)})`;
-    previaArquivo.hidden = false;
-  } else {
-    previaArquivo.hidden = true;
-    previaNome.textContent = "";
+  if (urlMiniatura) {
+    URL.revokeObjectURL(urlMiniatura);
+    urlMiniatura = null;
   }
+  previaMiniatura.replaceChildren();
+
+  if (!arquivoPendente) {
+    previaArquivo.hidden = true;
+    return;
+  }
+
+  if (arquivoPendente.type.startsWith("image/")) {
+    urlMiniatura = URL.createObjectURL(arquivoPendente);
+    const img = document.createElement("img");
+    img.src = urlMiniatura;
+    img.alt = "";
+    previaMiniatura.appendChild(img);
+  } else {
+    previaMiniatura.textContent = iconeArquivo(arquivoPendente.type, arquivoPendente.name);
+  }
+  previaNome.textContent = arquivoPendente.name;
+  previaTam.textContent = formatarTamanho(arquivoPendente.size);
+  previaArquivo.hidden = false;
 }
 
 function definirArquivo(arquivo) {
@@ -380,6 +659,7 @@ function definirArquivo(arquivo) {
   }
   arquivoPendente = arquivo;
   atualizarPrevia();
+  inputTexto.focus();
 }
 
 btnAnexar.addEventListener("click", () => inputArquivo.click());
@@ -392,7 +672,7 @@ btnRemoverArquivo.addEventListener("click", () => {
   atualizarPrevia();
 });
 
-// Colar imagem (Ctrl+V) e arrastar arquivo
+// Colar imagem (Ctrl+V)
 inputTexto.addEventListener("paste", (e) => {
   const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === "file");
   if (item) {
@@ -400,23 +680,33 @@ inputTexto.addEventListener("paste", (e) => {
     definirArquivo(item.getAsFile());
   }
 });
-["dragenter", "dragover"].forEach((ev) =>
-  formMsg.addEventListener(ev, (e) => {
-    e.preventDefault();
-    formMsg.classList.add("arrastando");
-  })
-);
-["dragleave", "drop"].forEach((ev) =>
-  formMsg.addEventListener(ev, (e) => {
-    e.preventDefault();
-    formMsg.classList.remove("arrastando");
-  })
-);
-formMsg.addEventListener("drop", (e) => definirArquivo(e.dataTransfer?.files?.[0]));
 
-// Enter envia, Shift+Enter quebra linha; textarea cresce
+// Arrastar e soltar em qualquer lugar da tela do chat
+let contadorDrag = 0;
+telaChat.addEventListener("dragenter", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+  contadorDrag++;
+  overlayDrop.hidden = false;
+});
+telaChat.addEventListener("dragover", (e) => {
+  if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+});
+telaChat.addEventListener("dragleave", () => {
+  contadorDrag = Math.max(0, contadorDrag - 1);
+  if (contadorDrag === 0) overlayDrop.hidden = true;
+});
+telaChat.addEventListener("drop", (e) => {
+  if (!e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  contadorDrag = 0;
+  overlayDrop.hidden = true;
+  definirArquivo(e.dataTransfer.files[0]);
+});
+
+/* ---------- Digitação ---------- */
 inputTexto.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     formMsg.requestSubmit();
   }
@@ -426,24 +716,26 @@ inputTexto.addEventListener("input", () => {
   inputTexto.style.height = Math.min(inputTexto.scrollHeight, 140) + "px";
 });
 
+/* ---------- Envio ---------- */
 formMsg.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (enviando || !usuario) return;
+
   const texto = inputTexto.value.trim();
   if (!texto && !arquivoPendente) return;
-  if (!usuario) return;
 
+  enviando = true;
   btnEnviar.disabled = true;
   const registro = { conteudo: texto || null };
 
   try {
     if (arquivoPendente) {
+      mostrarToast("Enviando arquivo…", 60000);
       const caminho = `${usuario.id}/${Date.now()}_${nomeSeguro(arquivoPendente.name)}`;
-      const { error: upErr } = await db.storage
-        .from(BUCKET)
-        .upload(caminho, arquivoPendente, {
-          contentType: arquivoPendente.type || "application/octet-stream",
-          upsert: false,
-        });
+      const { error: upErr } = await db.storage.from(BUCKET).upload(caminho, arquivoPendente, {
+        contentType: arquivoPendente.type || "application/octet-stream",
+        upsert: false,
+      });
       if (upErr) throw upErr;
 
       registro.arquivo_path = caminho;
@@ -462,29 +754,35 @@ formMsg.addEventListener("submit", async (e) => {
     inputTexto.style.height = "auto";
     arquivoPendente = null;
     atualizarPrevia();
+    toast.hidden = true;
 
-    // Mostra na hora (o realtime depois é ignorado pelo controle de ids)
-    renderizarMensagem(data);
+    renderizarMensagem(data); // mostra na hora; o realtime depois é ignorado por id
     rolarParaFim(true);
   } catch (err) {
     console.error(err);
-    mostrarToast("Não foi possível enviar a mensagem.");
+    mostrarToast(`Não foi possível enviar: ${err.message || err}`, 5000);
   } finally {
+    enviando = false;
     btnEnviar.disabled = false;
     inputTexto.focus();
   }
 });
 
-/* ---------- Sessão persistente ---------- */
+/* ---------- Sessão ---------- */
 db.auth.onAuthStateChange((evento) => {
   if (evento === "SIGNED_OUT" && usuario) encerrarChat();
 });
 
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") fecharLateral();
+});
+
 (async function init() {
-  const { data } = await db.auth.getSession();
-  if (data?.session) {
-    await iniciarChat();
-  } else {
-    loginUsuario.focus();
+  montarGradeUsuarios();
+  try {
+    const { data } = await db.auth.getSession();
+    if (data?.session) await iniciarChat();
+  } catch (err) {
+    console.error(err);
   }
 })();
