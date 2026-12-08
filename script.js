@@ -106,6 +106,8 @@ const perfilSenhaArea = $("perfil-senha-area");
 const perfilSenhaAtual = $("perfil-senha-atual");
 const perfilSenhaNova = $("perfil-senha-nova");
 const perfilSenhaConf = $("perfil-senha-conf");
+const perfilTitulo = $("perfil-titulo");
+const btnSenha = $("btn-senha");
 const toast = $("toast");
 
 /* ---------- Erros visíveis ---------- */
@@ -1495,7 +1497,7 @@ function desenharAvatarPerfil() {
   perfilRemoverFoto.hidden = !(perfilFotoPreview || (!perfilRemover && atual?.foto_path));
 }
 
-function abrirPerfil() {
+function abrirPerfil(somenteSenha = false) {
   if (!usuario) return;
   perfilFotoBlob = null;
   perfilRemover = false;
@@ -1506,14 +1508,24 @@ function abrirPerfil() {
   perfilErro.hidden = true;
   resetSenha();
   desenharAvatarPerfil();
+  modalPerfil.classList.toggle("modo-senha", somenteSenha);
+  perfilTitulo.textContent = somenteSenha ? "Trocar senha" : "Seu perfil";
   modalPerfil.hidden = false;
-  perfilNome.focus();
-  perfilNome.select();
+  if (somenteSenha) {
+    perfilSenhaArea.hidden = false;
+    perfilSenhaToggle.setAttribute("aria-expanded", "true");
+    perfilSenhaAtual.focus();
+  } else {
+    perfilNome.focus();
+    perfilNome.select();
+  }
   fecharLateral();
 }
 
 function fecharPerfil() {
   modalPerfil.hidden = true;
+  modalPerfil.classList.remove("modo-senha");
+  perfilTitulo.textContent = "Seu perfil";
   resetSenha();
   if (perfilFotoPreview) URL.revokeObjectURL(perfilFotoPreview);
   perfilFotoPreview = null;
@@ -1555,7 +1567,8 @@ function traduzirErroSenha(msg = "") {
   return msg || "erro desconhecido.";
 }
 
-btnPerfil.addEventListener("click", abrirPerfil);
+btnPerfil.addEventListener("click", () => abrirPerfil(false));
+btnSenha.addEventListener("click", () => abrirPerfil(true));
 perfilCancelar.addEventListener("click", fecharPerfil);
 modalPerfil.addEventListener("click", (e) => {
   if (e.target === modalPerfil) fecharPerfil();
@@ -1604,6 +1617,8 @@ perfilSalvar.addEventListener("click", async () => {
   const sNova = perfilSenhaNova.value;
   const sConf = perfilSenhaConf.value;
   const trocarSenha = !perfilSenhaArea.hidden && Boolean(sAtual || sNova || sConf);
+  const modoSenha = modalPerfil.classList.contains("modo-senha");
+  if (modoSenha && !trocarSenha) return erroPerfil("Preencha a senha atual e a nova senha.");
   if (trocarSenha) {
     if (!sAtual) return erroPerfil("Digite a senha atual.");
     if (sNova.length < 6) return erroPerfil("A nova senha precisa ter pelo menos 6 caracteres.");
@@ -1669,7 +1684,7 @@ perfilSalvar.addEventListener("click", async () => {
     }
 
     fecharPerfil();
-    mostrarToast(trocarSenha ? "Perfil e senha atualizados!" : "Perfil atualizado!");
+    mostrarToast(modoSenha ? "Senha alterada!" : trocarSenha ? "Perfil e senha atualizados!" : "Perfil atualizado!");
   } catch (err) {
     console.error(err);
     erroPerfil(`Não foi possível salvar: ${err.message || err}`);

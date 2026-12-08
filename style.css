@@ -603,3 +603,20 @@ input:focus, textarea:focus {
 .link-btn.esquerda { align-self: flex-start; margin: 14px 0 2px; padding-left: 3px; }
 .senha-area { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .senha-area .rotulo-campo { margin-top: 8px; }
+
+/* ===== Botão "Trocar minha senha" na lateral e modo só-senha ===== */
+.lateral-rodape { flex-wrap: wrap; row-gap: 10px; }
+.btn-senha {
+  flex: 1 0 100%;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 10px 14px; color: #c9bcff;
+  border-color: #7c5cff55; background: #7c5cff14;
+}
+.btn-senha:hover { background: #7c5cff26; border-color: #8b6dff; }
+.modal.modo-senha .perfil-foto,
+.modal.modo-senha #perfil-remover-foto,
+.modal.modo-senha label[for="perfil-nome"],
+.modal.modo-senha #perfil-nome,
+.modal.modo-senha .dica,
+.modal.modo-senha #perfil-senha-toggle { display: none; }
+.modal.modo-senha .senha-area { margin-top: 0; }

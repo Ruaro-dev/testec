@@ -617,6 +617,23 @@ input:focus, textarea:focus {
 .senha-area { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .senha-area .rotulo-campo { margin-top: 8px; }
 
+/* ===== Botão "Trocar minha senha" na lateral e modo só-senha ===== */
+.lateral-rodape { flex-wrap: wrap; row-gap: 10px; }
+.btn-senha {
+  flex: 1 0 100%;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 10px 14px; color: #c9bcff;
+  border-color: #7c5cff55; background: #7c5cff14;
+}
+.btn-senha:hover { background: #7c5cff26; border-color: #8b6dff; }
+.modal.modo-senha .perfil-foto,
+.modal.modo-senha #perfil-remover-foto,
+.modal.modo-senha label[for="perfil-nome"],
+.modal.modo-senha #perfil-nome,
+.modal.modo-senha .dica,
+.modal.modo-senha #perfil-senha-toggle { display: none; }
+.modal.modo-senha .senha-area { margin-top: 0; }
+
   </style>
 </head>
 <body>
@@ -684,6 +701,10 @@ input:focus, textarea:focus {
             </span>
           </button>
           <button id="btn-sair" class="btn-sec" type="button">Sair</button>
+          <button id="btn-senha" class="btn-sec btn-senha" type="button">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M16 7l3 3M13.5 9.5l2.5 2.5"/></svg>
+            Trocar minha senha
+          </button>
         </div>
       </aside>
       <div id="fundo-lateral" class="fundo-lateral" hidden></div>
@@ -923,6 +944,8 @@ const perfilSenhaArea = $("perfil-senha-area");
 const perfilSenhaAtual = $("perfil-senha-atual");
 const perfilSenhaNova = $("perfil-senha-nova");
 const perfilSenhaConf = $("perfil-senha-conf");
+const perfilTitulo = $("perfil-titulo");
+const btnSenha = $("btn-senha");
 const toast = $("toast");
 
 /* ---------- Erros visíveis ---------- */
@@ -2312,7 +2335,7 @@ function desenharAvatarPerfil() {
   perfilRemoverFoto.hidden = !(perfilFotoPreview || (!perfilRemover && atual?.foto_path));
 }
 
-function abrirPerfil() {
+function abrirPerfil(somenteSenha = false) {
   if (!usuario) return;
   perfilFotoBlob = null;
   perfilRemover = false;
@@ -2323,14 +2346,24 @@ function abrirPerfil() {
   perfilErro.hidden = true;
   resetSenha();
   desenharAvatarPerfil();
+  modalPerfil.classList.toggle("modo-senha", somenteSenha);
+  perfilTitulo.textContent = somenteSenha ? "Trocar senha" : "Seu perfil";
   modalPerfil.hidden = false;
-  perfilNome.focus();
-  perfilNome.select();
+  if (somenteSenha) {
+    perfilSenhaArea.hidden = false;
+    perfilSenhaToggle.setAttribute("aria-expanded", "true");
+    perfilSenhaAtual.focus();
+  } else {
+    perfilNome.focus();
+    perfilNome.select();
+  }
   fecharLateral();
 }
 
 function fecharPerfil() {
   modalPerfil.hidden = true;
+  modalPerfil.classList.remove("modo-senha");
+  perfilTitulo.textContent = "Seu perfil";
   resetSenha();
   if (perfilFotoPreview) URL.revokeObjectURL(perfilFotoPreview);
   perfilFotoPreview = null;
@@ -2372,7 +2405,8 @@ function traduzirErroSenha(msg = "") {
   return msg || "erro desconhecido.";
 }
 
-btnPerfil.addEventListener("click", abrirPerfil);
+btnPerfil.addEventListener("click", () => abrirPerfil(false));
+btnSenha.addEventListener("click", () => abrirPerfil(true));
 perfilCancelar.addEventListener("click", fecharPerfil);
 modalPerfil.addEventListener("click", (e) => {
   if (e.target === modalPerfil) fecharPerfil();
@@ -2421,6 +2455,8 @@ perfilSalvar.addEventListener("click", async () => {
   const sNova = perfilSenhaNova.value;
   const sConf = perfilSenhaConf.value;
   const trocarSenha = !perfilSenhaArea.hidden && Boolean(sAtual || sNova || sConf);
+  const modoSenha = modalPerfil.classList.contains("modo-senha");
+  if (modoSenha && !trocarSenha) return erroPerfil("Preencha a senha atual e a nova senha.");
   if (trocarSenha) {
     if (!sAtual) return erroPerfil("Digite a senha atual.");
     if (sNova.length < 6) return erroPerfil("A nova senha precisa ter pelo menos 6 caracteres.");
@@ -2486,7 +2522,7 @@ perfilSalvar.addEventListener("click", async () => {
     }
 
     fecharPerfil();
-    mostrarToast(trocarSenha ? "Perfil e senha atualizados!" : "Perfil atualizado!");
+    mostrarToast(modoSenha ? "Senha alterada!" : trocarSenha ? "Perfil e senha atualizados!" : "Perfil atualizado!");
   } catch (err) {
     console.error(err);
     erroPerfil(`Não foi possível salvar: ${err.message || err}`);
