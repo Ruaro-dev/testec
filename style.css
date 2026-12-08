@@ -596,3 +596,4 @@ input:focus, textarea:focus {
   .fig-emoji { font-size: 68px; }
 }
 .perfil-foto .perfil-cam { z-index: 3; }
+.versao { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #6b7597; }
