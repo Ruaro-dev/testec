@@ -597,3 +597,9 @@ input:focus, textarea:focus {
 }
 .perfil-foto .perfil-cam { z-index: 3; }
 .versao { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #6b7597; }
+
+/* ===== Trocar senha no perfil ===== */
+.modal-cartao { max-height: 94dvh; overflow-y: auto; }
+.link-btn.esquerda { align-self: flex-start; margin: 14px 0 2px; padding-left: 3px; }
+.senha-area { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.senha-area .rotulo-campo { margin-top: 8px; }

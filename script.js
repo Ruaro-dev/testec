@@ -101,6 +101,11 @@ const perfilLogin = $("perfil-login");
 const perfilErro = $("perfil-erro");
 const perfilCancelar = $("perfil-cancelar");
 const perfilSalvar = $("perfil-salvar");
+const perfilSenhaToggle = $("perfil-senha-toggle");
+const perfilSenhaArea = $("perfil-senha-area");
+const perfilSenhaAtual = $("perfil-senha-atual");
+const perfilSenhaNova = $("perfil-senha-nova");
+const perfilSenhaConf = $("perfil-senha-conf");
 const toast = $("toast");
 
 /* ---------- Erros visíveis ---------- */
@@ -1499,6 +1504,7 @@ function abrirPerfil() {
   perfilNome.value = usuario.nome;
   perfilLogin.textContent = usuario.login;
   perfilErro.hidden = true;
+  resetSenha();
   desenharAvatarPerfil();
   modalPerfil.hidden = false;
   perfilNome.focus();
@@ -1508,6 +1514,7 @@ function abrirPerfil() {
 
 function fecharPerfil() {
   modalPerfil.hidden = true;
+  resetSenha();
   if (perfilFotoPreview) URL.revokeObjectURL(perfilFotoPreview);
   perfilFotoPreview = null;
   perfilFotoBlob = null;
@@ -1516,6 +1523,36 @@ function fecharPerfil() {
 function erroPerfil(texto) {
   perfilErro.textContent = texto;
   perfilErro.hidden = false;
+}
+
+function resetSenha() {
+  perfilSenhaAtual.value = "";
+  perfilSenhaNova.value = "";
+  perfilSenhaConf.value = "";
+  perfilSenhaArea.hidden = true;
+  perfilSenhaToggle.setAttribute("aria-expanded", "false");
+  perfilSenhaToggle.textContent = "Trocar senha";
+}
+
+perfilSenhaToggle.addEventListener("click", () => {
+  const abrir = perfilSenhaArea.hidden;
+  perfilSenhaArea.hidden = !abrir;
+  perfilSenhaToggle.setAttribute("aria-expanded", String(abrir));
+  perfilSenhaToggle.textContent = abrir ? "Cancelar troca de senha" : "Trocar senha";
+  if (abrir) perfilSenhaAtual.focus();
+  else {
+    perfilSenhaAtual.value = "";
+    perfilSenhaNova.value = "";
+    perfilSenhaConf.value = "";
+  }
+});
+
+function traduzirErroSenha(msg = "") {
+  if (/different from the old/i.test(msg)) return "a nova senha precisa ser diferente da atual.";
+  if (/at least|too short|characters/i.test(msg)) return "a senha precisa ter pelo menos 6 caracteres.";
+  if (/weak|pwned|easy to guess/i.test(msg)) return "essa senha é fraca demais, escolha outra.";
+  if (/fetch|network/i.test(msg)) return "sem conexão com o servidor.";
+  return msg || "erro desconhecido.";
 }
 
 btnPerfil.addEventListener("click", abrirPerfil);
@@ -1563,6 +1600,17 @@ perfilSalvar.addEventListener("click", async () => {
   if (!nome) return erroPerfil("Digite um nome.");
   if (nome.length > 24) return erroPerfil("O nome pode ter no máximo 24 caracteres.");
 
+  const sAtual = perfilSenhaAtual.value;
+  const sNova = perfilSenhaNova.value;
+  const sConf = perfilSenhaConf.value;
+  const trocarSenha = !perfilSenhaArea.hidden && Boolean(sAtual || sNova || sConf);
+  if (trocarSenha) {
+    if (!sAtual) return erroPerfil("Digite a senha atual.");
+    if (sNova.length < 6) return erroPerfil("A nova senha precisa ter pelo menos 6 caracteres.");
+    if (sNova !== sConf) return erroPerfil("A confirmação não é igual à nova senha.");
+    if (sNova === sAtual) return erroPerfil("A nova senha precisa ser diferente da atual.");
+  }
+
   const atual = perfilPorId.get(usuario.id);
   const fotoAntiga = atual?.foto_path || null;
   let fotoNova = fotoAntiga;
@@ -1571,6 +1619,15 @@ perfilSalvar.addEventListener("click", async () => {
   perfilSalvar.disabled = true;
   perfilSalvar.textContent = "Salvando…";
   try {
+    if (trocarSenha) {
+      // confirma que é a própria pessoa antes de mexer em qualquer coisa
+      const { error: errAtual } = await db.auth.signInWithPassword({
+        email: usuario.login + DOMINIO,
+        password: sAtual,
+      });
+      if (errAtual) return erroPerfil("A senha atual está incorreta.");
+    }
+
     if (perfilFotoBlob) {
       caminhoEnviado = `avatares/${usuario.id}/${Date.now()}.jpg`;
       const { error: upErr } = await db.storage.from(BUCKET).upload(caminhoEnviado, perfilFotoBlob, {
@@ -1600,8 +1657,19 @@ perfilSalvar.addEventListener("click", async () => {
     if (fotoAntiga && fotoAntiga !== fotoNova) await db.storage.from(BUCKET).remove([fotoAntiga]);
     await preAssinar([data.foto_path]);
     aoMudarPerfil(data);
+    perfilFotoBlob = null;
+    perfilRemover = false;
+
+    if (trocarSenha) {
+      const { error: errSenha } = await db.auth.updateUser({ password: sNova });
+      if (errSenha) {
+        erroPerfil(`Nome e foto foram salvos, mas a senha não mudou: ${traduzirErroSenha(errSenha.message)}`);
+        return;
+      }
+    }
+
     fecharPerfil();
-    mostrarToast("Perfil atualizado!");
+    mostrarToast(trocarSenha ? "Perfil e senha atualizados!" : "Perfil atualizado!");
   } catch (err) {
     console.error(err);
     erroPerfil(`Não foi possível salvar: ${err.message || err}`);
