@@ -108,6 +108,16 @@ const perfilSenhaNova = $("perfil-senha-nova");
 const perfilSenhaConf = $("perfil-senha-conf");
 const perfilTitulo = $("perfil-titulo");
 const btnSenha = $("btn-senha");
+const btnEnquete = $("btn-enquete");
+const modalEnquete = $("modal-enquete");
+const enqPergunta = $("enq-pergunta");
+const enqOpcoes = $("enq-opcoes");
+const enqAdd = $("enq-add");
+const enqMultipla = $("enq-multipla");
+const enqPrazo = $("enq-prazo");
+const enqErro = $("enq-erro");
+const enqCancelar = $("enq-cancelar");
+const enqCriar = $("enq-criar");
 const toast = $("toast");
 
 /* ---------- Erros visíveis ---------- */
@@ -205,6 +215,8 @@ let perfilFotoBlob = null;
 let perfilFotoPreview = null;
 let perfilRemover = false;
 const idsRenderizados = new Set();
+const enquetes = new Map(); // id -> { id, user_id, pergunta, opcoes, multipla, encerrada, encerra_em }
+const votos = new Map();    // id -> [{ user_id, opcao }]
 const urlsAssinadas = new Map(); // path -> { url, expira }
 
 /* ---------- Utilidades ---------- */
@@ -462,6 +474,8 @@ function encerrarChat() {
   figCarregadas = false;
   arquivoPendente = null;
   idsRenderizados.clear();
+  enquetes.clear();
+  votos.clear();
   urlsAssinadas.clear();
   ultimoDia = "";
   ultimaMsg = null;
@@ -473,6 +487,7 @@ function encerrarChat() {
   atualizarPrevia();
   fecharPainelFig();
   fecharPerfil();
+  fecharEnquete();
   fecharLateral();
   telaChat.hidden = true;
   telaLogin.hidden = false;
@@ -683,6 +698,7 @@ function renderizarLateral() {
 
 function atualizarCabecalho() {
   if (!usuario) return;
+  btnEnquete.hidden = conversa !== "grupo"; // enquete só existe no grupo
   topoAvatar.replaceChildren();
   const qtdOnline = perfis.filter((p) => estaOnline(p.id)).length;
 
@@ -726,6 +742,11 @@ async function carregarMensagens() {
     console.error(error);
     mostrarToast("Erro ao carregar mensagens.");
     return;
+  }
+  const idsEnquete = data.map((m) => m.enquete_id).filter(Boolean);
+  if (idsEnquete.length) {
+    await carregarEnquetes(idsEnquete);
+    if (id !== cargaId) return;
   }
   mensagens = data.reverse();
   renderizarTudo();
@@ -847,7 +868,7 @@ function renderizarMensagem(m) {
   }
 
   const bolha = document.createElement("div");
-  bolha.className = "bolha" + (m.figurinha ? " figurinha" : "");
+  bolha.className = "bolha" + (m.figurinha ? " figurinha" : "") + (m.enquete_id ? " enquete" : "");
 
   if (!minha && noGrupo && !continuacao) {
     const nome = nomeDe(m.user_id, m.autor);
@@ -866,13 +887,21 @@ function renderizarMensagem(m) {
     montarFigurinha(bloco, m.figurinha, rolar);
   }
 
+  if (m.enquete_id) {
+    const card = document.createElement("div");
+    card.className = "enq-card";
+    card.dataset.enquete = String(m.enquete_id);
+    bolha.appendChild(card);
+    desenharEnquete(card);
+  }
+
   if (m.arquivo_path) {
     const blocoAnexo = document.createElement("div");
     bolha.appendChild(blocoAnexo);
     montarAnexo(blocoAnexo, m);
   }
 
-  if (m.conteudo) {
+  if (m.conteudo && !m.enquete_id) {
     const texto = document.createElement("div");
     texto.className = "texto";
     linkificar(texto, m.conteudo);
@@ -991,6 +1020,177 @@ function removerMensagemLocal(id) {
   if (!mensagens.length) msgVazio.hidden = false;
 }
 
+/* ---------- Enquetes: leitura, desenho e voto ---------- */
+const votando = new Set();
+
+async function carregarEnquetes(ids) {
+  const lista = [...new Set((ids || []).filter((i) => i != null))];
+  if (!lista.length) return;
+  const [e, v] = await Promise.all([
+    db.from("chat_enquetes").select("*").in("id", lista),
+    db.from("chat_votos").select("enquete_id, user_id, opcao").in("enquete_id", lista),
+  ]);
+  if (e.error || v.error) {
+    console.error(e.error || v.error);
+    return;
+  }
+  e.data.forEach((x) => {
+    enquetes.set(x.id, x);
+    votos.set(x.id, []);
+  });
+  v.data.forEach((x) => {
+    if (votos.has(x.enquete_id)) votos.get(x.enquete_id).push({ user_id: x.user_id, opcao: x.opcao });
+  });
+}
+
+function enqAberta(e) {
+  return !e.encerrada && !(e.encerra_em && new Date(e.encerra_em) <= new Date());
+}
+
+function rotuloPrazo(e) {
+  if (e.encerrada) return "Encerrada";
+  if (!e.encerra_em) return "Sem prazo";
+  const ms = new Date(e.encerra_em) - Date.now();
+  if (ms <= 0) return "Encerrada";
+  const min = Math.ceil(ms / 60000);
+  if (min < 60) return `Encerra em ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `Encerra em ${h} h`;
+  return `Encerra em ${Math.round(h / 24)} dias`;
+}
+
+function desenharEnquete(card) {
+  const id = Number(card.dataset.enquete);
+  const e = enquetes.get(id);
+  card.replaceChildren();
+  if (!e || !usuario) {
+    card.textContent = "⚠️ Enquete indisponível";
+    return;
+  }
+
+  const lista = votos.get(id) || [];
+  const aberta = enqAberta(e);
+  const meus = new Set(lista.filter((v) => v.user_id === usuario.id).map((v) => v.opcao));
+  const eleitores = new Set(lista.map((v) => v.user_id)).size;
+
+  const topo = document.createElement("div");
+  topo.className = "enq-topo";
+  topo.textContent = `📊 Enquete · ${e.multipla ? "escolha várias" : "escolha uma"}`;
+
+  const pergunta = document.createElement("div");
+  pergunta.className = "enq-pergunta";
+  pergunta.textContent = e.pergunta;
+  card.append(topo, pergunta);
+
+  e.opcoes.forEach((txt, i) => {
+    const doVoto = lista.filter((v) => v.opcao === i);
+    const qtd = doVoto.length;
+    const pct = eleitores ? Math.round((qtd * 100) / eleitores) : 0;
+
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "enq-opcao" + (meus.has(i) ? " minha" : "");
+    b.disabled = !aberta;
+    b.title = qtd ? doVoto.map((v) => nomeDe(v.user_id)).join(", ") : "Ninguém votou ainda";
+
+    const barra = document.createElement("span");
+    barra.className = "enq-barra";
+    barra.style.width = pct + "%";
+
+    const marca = document.createElement("span");
+    marca.className = "enq-marca" + (e.multipla ? " quadrada" : "");
+    marca.textContent = "✓";
+
+    const texto = document.createElement("span");
+    texto.className = "enq-texto";
+    texto.textContent = txt;
+
+    const num = document.createElement("span");
+    num.className = "enq-num";
+    num.append(String(qtd));
+    const peq = document.createElement("small");
+    peq.textContent = pct + "%";
+    num.appendChild(peq);
+
+    b.append(barra, marca, texto, num);
+    b.addEventListener("click", () => votar(id, i));
+    card.appendChild(b);
+  });
+
+  const rodape = document.createElement("div");
+  rodape.className = "enq-rodape";
+  const info = document.createElement("span");
+  info.textContent = `${eleitores} ${eleitores === 1 ? "pessoa votou" : "pessoas votaram"} · ${rotuloPrazo(e)}`;
+  rodape.appendChild(info);
+  if (aberta && e.user_id === usuario.id) {
+    const enc = document.createElement("button");
+    enc.type = "button";
+    enc.className = "enq-encerrar";
+    enc.textContent = "Encerrar";
+    enc.addEventListener("click", () => encerrarEnquete(id));
+    rodape.appendChild(enc);
+  }
+  card.appendChild(rodape);
+}
+
+function atualizarCartaoEnquete(id) {
+  listaMsgs.querySelectorAll(`[data-enquete="${id}"]`).forEach(desenharEnquete);
+}
+
+async function votar(id, opcao) {
+  const e = enquetes.get(id);
+  if (!e || !usuario || votando.has(id)) return;
+  if (!enqAberta(e)) {
+    atualizarCartaoEnquete(id);
+    return;
+  }
+  const atuais = (votos.get(id) || []).filter((v) => v.user_id === usuario.id).map((v) => v.opcao);
+  let novas;
+  if (e.multipla) novas = atuais.includes(opcao) ? atuais.filter((x) => x !== opcao) : [...atuais, opcao];
+  else novas = atuais.includes(opcao) ? [] : [opcao];
+
+  votando.add(id);
+  try {
+    const { error } = await db.rpc("chat_votar", { p_enquete: id, p_opcoes: novas });
+    if (error) {
+      console.error(error);
+      mostrarToast(/encerrada/i.test(error.message) ? "Essa enquete já foi encerrada." : `Não foi possível votar: ${error.message}`);
+      await carregarEnquetes([id]);
+      atualizarCartaoEnquete(id);
+      return;
+    }
+    const resto = (votos.get(id) || []).filter((v) => v.user_id !== usuario.id);
+    votos.set(id, [...resto, ...novas.map((o) => ({ user_id: usuario.id, opcao: o }))]);
+    atualizarCartaoEnquete(id);
+  } catch (err) {
+    console.error(err);
+    mostrarToast("Não foi possível votar. Confira a conexão.");
+  } finally {
+    votando.delete(id);
+  }
+}
+
+async function encerrarEnquete(id) {
+  if (!confirm("Encerrar a enquete? Depois disso ninguém mais poderá votar.")) return;
+  const { data, error } = await db.from("chat_enquetes").update({ encerrada: true }).eq("id", id).select().single();
+  if (error) {
+    console.error(error);
+    return mostrarToast("Não foi possível encerrar a enquete.");
+  }
+  enquetes.set(id, { ...enquetes.get(id), ...data });
+  atualizarCartaoEnquete(id);
+}
+
+function aoMudarVoto(tipo, v) {
+  if (!v || !enquetes.has(v.enquete_id)) return;
+  const lista = votos.get(v.enquete_id) || [];
+  const i = lista.findIndex((x) => x.user_id === v.user_id && x.opcao === v.opcao);
+  if (tipo === "INSERT" && i < 0) lista.push({ user_id: v.user_id, opcao: v.opcao });
+  if (tipo === "DELETE" && i >= 0) lista.splice(i, 1);
+  votos.set(v.enquete_id, lista);
+  atualizarCartaoEnquete(v.enquete_id);
+}
+
 /* ---------- Realtime + presença ---------- */
 function assinarCanal() {
   if (canal) db.removeChannel(canal);
@@ -1021,6 +1221,18 @@ function assinarCanal() {
       figurinhas = figurinhas.filter((f) => f.id !== payload.old.id);
       if (!painelFig.hidden && abaFig === "grupo") renderizarFig();
     })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_votos" }, (payload) => {
+      aoMudarVoto("INSERT", payload.new);
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "chat_votos" }, (payload) => {
+      aoMudarVoto("DELETE", payload.old);
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_enquetes" }, (payload) => {
+      const antiga = enquetes.get(payload.new.id);
+      if (!antiga) return;
+      enquetes.set(payload.new.id, { ...antiga, ...payload.new });
+      atualizarCartaoEnquete(payload.new.id);
+    })
     .subscribe(async (status) => {
       if (status === "SUBSCRIBED") {
         await canal.track({ nome: usuario.nome, em: new Date().toISOString() });
@@ -1028,8 +1240,12 @@ function assinarCanal() {
     });
 }
 
-function aoChegarMensagem(m) {
+async function aoChegarMensagem(m) {
   if (!usuario) return;
+  if (m.enquete_id && !enquetes.has(m.enquete_id)) {
+    await carregarEnquetes([m.enquete_id]);
+    if (!usuario) return;
+  }
   const minha = m.user_id === usuario.id;
   const chave = chaveDaMensagem(m);
 
@@ -1694,10 +1910,130 @@ perfilSalvar.addEventListener("click", async () => {
   }
 });
 
+/* ---------- Criar enquete ---------- */
+function linhaOpcao(valor = "") {
+  const linha = document.createElement("div");
+  linha.className = "enq-linha";
+
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 80;
+  input.autocomplete = "off";
+  input.value = valor;
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const todos = [...enqOpcoes.querySelectorAll("input")];
+    const i = todos.indexOf(input);
+    if (i < todos.length - 1) todos[i + 1].focus();
+    else adicionarOpcao();
+  });
+
+  const rem = document.createElement("button");
+  rem.type = "button";
+  rem.className = "btn-icone enq-rem";
+  rem.textContent = "✕";
+  rem.setAttribute("aria-label", "Remover opção");
+  rem.addEventListener("click", () => {
+    if (enqOpcoes.children.length <= 2) return;
+    linha.remove();
+    ajustarOpcoes();
+  });
+
+  linha.append(input, rem);
+  return linha;
+}
+
+function ajustarOpcoes() {
+  const linhas = [...enqOpcoes.children];
+  linhas.forEach((l, i) => {
+    l.querySelector("input").placeholder = `Opção ${i + 1}`;
+    l.querySelector(".enq-rem").hidden = linhas.length <= 2;
+  });
+  enqAdd.hidden = linhas.length >= 10;
+}
+
+function adicionarOpcao(valor = "") {
+  if (enqOpcoes.children.length >= 10) return;
+  const l = linhaOpcao(valor);
+  enqOpcoes.appendChild(l);
+  ajustarOpcoes();
+  l.querySelector("input").focus();
+}
+
+function abrirEnquete() {
+  if (!usuario || conversa !== "grupo") return;
+  fecharPainelFig();
+  enqPergunta.value = "";
+  enqOpcoes.replaceChildren(linhaOpcao(), linhaOpcao());
+  ajustarOpcoes();
+  enqMultipla.checked = false;
+  enqPrazo.value = "";
+  enqErro.hidden = true;
+  modalEnquete.hidden = false;
+  enqPergunta.focus();
+}
+
+function fecharEnquete() {
+  modalEnquete.hidden = true;
+}
+
+btnEnquete.addEventListener("click", abrirEnquete);
+enqAdd.addEventListener("click", () => adicionarOpcao());
+enqCancelar.addEventListener("click", fecharEnquete);
+modalEnquete.addEventListener("click", (e) => {
+  if (e.target === modalEnquete) fecharEnquete();
+});
+enqPergunta.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    enqOpcoes.querySelector("input")?.focus();
+  }
+});
+
+enqCriar.addEventListener("click", async () => {
+  enqErro.hidden = true;
+  const erro = (t) => {
+    enqErro.textContent = t;
+    enqErro.hidden = false;
+  };
+  const pergunta = enqPergunta.value.trim();
+  const opcoes = [...enqOpcoes.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean);
+  if (!pergunta) return erro("Escreva a pergunta da enquete.");
+  if (opcoes.length < 2) return erro("Coloque pelo menos 2 opções.");
+  if (new Set(opcoes.map((o) => o.toLowerCase())).size !== opcoes.length) return erro("Há opções repetidas.");
+
+  enqCriar.disabled = true;
+  enqCriar.textContent = "Criando…";
+  try {
+    const { data, error } = await db.rpc("chat_criar_enquete", {
+      p_pergunta: pergunta,
+      p_opcoes: opcoes,
+      p_multipla: enqMultipla.checked,
+      p_horas: enqPrazo.value ? Number(enqPrazo.value) : null,
+    });
+    if (error) return erro(error.message);
+    await carregarEnquetes([data.enquete_id]);
+    if (conversa === "grupo") {
+      adicionarMensagem(data);
+      rolarParaFim(true);
+    }
+    fecharEnquete();
+    mostrarToast("Enquete criada!");
+  } catch (err) {
+    console.error(err);
+    erro(`Não foi possível criar a enquete: ${err.message || err}`);
+  } finally {
+    enqCriar.disabled = false;
+    enqCriar.textContent = "Criar enquete";
+  }
+});
+
 /* ---------- Atalhos e sessão ---------- */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!modalPerfil.hidden) fecharPerfil();
+  if (!modalEnquete.hidden) fecharEnquete();
+  else if (!modalPerfil.hidden) fecharPerfil();
   else if (!painelFig.hidden) fecharPainelFig();
   else fecharLateral();
 });
@@ -1714,6 +2050,11 @@ db.auth.onAuthStateChange((evento) => {
     listaUsuarios.appendChild(o);
   });
   checarServidor();
+  // atualiza contagem de prazo e fecha enquetes vencidas
+  setInterval(() => {
+    if (!usuario) return;
+    listaMsgs.querySelectorAll("[data-enquete]").forEach(desenharEnquete);
+  }, 30000);
   try {
     const { data } = await db.auth.getSession();
     if (data?.session) await iniciarChat();
