@@ -649,3 +649,20 @@ input:focus, textarea:focus {
 .check-linha{display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer}
 select#enq-prazo{width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(20,22,40,.9);color:inherit;font:inherit}
 #enq-add{margin-top:8px}
+
+/* ===== Transmissão de tela ===== */
+.btn-icone.ativo{color:#ff6b81;background:rgba(255,107,129,.16)}
+.ponto-ao-vivo{flex:none;width:9px;height:9px;border-radius:50%;background:#ff4d6a;box-shadow:0 0 0 0 rgba(255,77,106,.6);animation:pulsa 1.6s infinite}
+@keyframes pulsa{70%{box-shadow:0 0 0 8px rgba(255,77,106,0)}100%{box-shadow:0 0 0 0 rgba(255,77,106,0)}}
+.faixa-tela{display:flex;align-items:center;gap:10px;padding:9px 18px;background:rgba(255,77,106,.14);border-bottom:1px solid rgba(255,77,106,.3);font-size:.9rem}
+.faixa-tela span:nth-child(2){flex:1;min-width:0}
+.btn-assistir{border:0;border-radius:999px;padding:7px 16px;font:inherit;font-weight:700;color:#fff;background:linear-gradient(135deg,#ff4d6a,#ff7a59);cursor:pointer}
+.painel-tela{display:flex;flex-direction:column;background:#05060f;border-bottom:1px solid rgba(255,255,255,.12);flex:none}
+.tela-topo{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:.88rem}
+.tela-info{flex:1;opacity:.65;font-size:.8rem}
+.tela-btn{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:inherit;border-radius:8px;padding:5px 11px;font:inherit;font-size:.8rem;cursor:pointer}
+.tela-btn.perigo{border-color:rgba(255,77,106,.6);background:rgba(255,77,106,.2)}
+.tela-palco{position:relative;height:min(46vh,420px);background:#000}
+.tela-palco video{width:100%;height:100%;object-fit:contain;background:#000}
+.tela-espera{position:absolute;inset:0;display:grid;place-items:center;color:#fff;background:rgba(0,0,0,.55)}
+.tela-espera[hidden]{display:none}

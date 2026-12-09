@@ -119,6 +119,17 @@ const enqErro = $("enq-erro");
 const enqCancelar = $("enq-cancelar");
 const enqCriar = $("enq-criar");
 const toast = $("toast");
+const btnTela = $("btn-tela");
+const faixaTela = $("faixa-tela");
+const faixaTexto = $("faixa-texto");
+const btnAssistir = $("btn-assistir");
+const painelTela = $("painel-tela");
+const telaTitulo = $("tela-titulo");
+const telaInfo = $("tela-info");
+const telaCheia = $("tela-cheia");
+const telaFechar = $("tela-fechar");
+const telaVideo = $("tela-video");
+const telaEspera = $("tela-espera");
 
 /* ---------- Erros visíveis ---------- */
 function erroLogin(texto) {
@@ -457,6 +468,7 @@ btnSair.addEventListener("click", async () => {
 });
 
 function encerrarChat() {
+  limparTelaTudo();
   if (canal) {
     db.removeChannel(canal);
     canal = null;
@@ -699,6 +711,7 @@ function renderizarLateral() {
 function atualizarCabecalho() {
   if (!usuario) return;
   btnEnquete.hidden = conversa !== "grupo"; // enquete só existe no grupo
+  btnTela.hidden = !suportaTela || (conversa !== "grupo" && !meuStream);
   topoAvatar.replaceChildren();
   const qtdOnline = perfis.filter((p) => estaOnline(p.id)).length;
 
@@ -1191,6 +1204,250 @@ function aoMudarVoto(tipo, v) {
   atualizarCartaoEnquete(v.enquete_id);
 }
 
+/* ---------- Transmissão de tela (WebRTC; o Realtime só combina a conexão) ---------- */
+const suportaTela = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia && window.RTCPeerConnection);
+const ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }] };
+let meuStream = null;          // quem transmite: a captura da tela
+let pcsTela = new Map();       // quem transmite: viewerId -> RTCPeerConnection
+let telaNoAr = null;           // { hostId, nome, visto } — alguém transmitindo
+let pcVendo = null;            // quem assiste: a conexão com o transmissor
+let gelosPendentes = [];       // candidatos ICE que chegaram antes da oferta
+let batidaTela = null;
+let limiteConexao = null;
+
+function enviarTela(p) {
+  if (!canal || !usuario) return;
+  canal.send({ type: "broadcast", event: "tela", payload: { ...p, de: usuario.id } });
+}
+
+function desenharTela() {
+  const transmitindo = !!meuStream;
+  const vendo = !!pcVendo;
+  faixaTela.hidden = !(telaNoAr && !transmitindo && !vendo);
+  if (telaNoAr) faixaTexto.textContent = telaNoAr.nome + " está transmitindo a tela";
+  painelTela.hidden = !(transmitindo || vendo);
+  btnTela.classList.toggle("ativo", transmitindo);
+  btnTela.title = transmitindo ? "Parar transmissão" : "Compartilhar tela";
+  if (transmitindo) {
+    telaTitulo.textContent = "Você está transmitindo";
+    telaFechar.textContent = "Parar transmissão";
+    const n = [...pcsTela.values()].filter((p) => p.connectionState === "connected").length;
+    telaInfo.textContent = n === 1 ? "1 pessoa assistindo" : n + " pessoas assistindo";
+    telaEspera.hidden = true;
+  } else if (vendo) {
+    telaTitulo.textContent = telaNoAr ? telaNoAr.nome + " · ao vivo" : "Ao vivo";
+    telaFechar.textContent = "Sair";
+    telaInfo.textContent = "";
+  }
+  atualizarCabecalho();
+}
+
+function fecharConexaoVendo() {
+  clearTimeout(limiteConexao);
+  gelosPendentes = [];
+  if (pcVendo) {
+    try { pcVendo.close(); } catch {}
+    pcVendo = null;
+  }
+  telaVideo.srcObject = null;
+}
+
+function sairDaTela(avisar = true) {
+  if (pcVendo && avisar && telaNoAr) enviarTela({ tipo: "sair", para: telaNoAr.hostId });
+  fecharConexaoVendo();
+  desenharTela();
+}
+
+async function iniciarTransmissao() {
+  if (!usuario || meuStream) return;
+  if (telaNoAr && telaNoAr.hostId !== usuario.id) {
+    mostrarToast(telaNoAr.nome + " já está transmitindo. Espere acabar.");
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+  } catch (e) {
+    if (e && e.name !== "NotAllowedError") mostrarToast("Não consegui capturar a tela.");
+    return;
+  }
+  if (!usuario) { stream.getTracks().forEach((t) => t.stop()); return; }
+  sairDaTela(true);
+  meuStream = stream;
+  stream.getVideoTracks()[0].addEventListener("ended", pararTransmissao);
+  telaVideo.srcObject = stream;
+  telaVideo.muted = true;
+  telaNoAr = { hostId: usuario.id, nome: usuario.nome, visto: Date.now() };
+  const anunciar = () => enviarTela({ tipo: "inicio", nome: usuario.nome });
+  anunciar();
+  batidaTela = setInterval(anunciar, 8000);
+  desenharTela();
+}
+
+function pararTransmissao() {
+  if (!meuStream) return;
+  enviarTela({ tipo: "fim" });
+  clearInterval(batidaTela);
+  batidaTela = null;
+  meuStream.getTracks().forEach((t) => t.stop());
+  meuStream = null;
+  pcsTela.forEach((pc) => { try { pc.close(); } catch {} });
+  pcsTela.clear();
+  telaVideo.srcObject = null;
+  telaNoAr = null;
+  desenharTela();
+}
+
+function limparTelaTudo() {
+  if (meuStream) pararTransmissao();
+  fecharConexaoVendo();
+  telaNoAr = null;
+  faixaTela.hidden = true;
+  painelTela.hidden = true;
+}
+
+async function atenderEspectador(vid) {
+  if (!meuStream) return;
+  if (pcsTela.has(vid)) { try { pcsTela.get(vid).close(); } catch {} }
+  const pc = new RTCPeerConnection(ICE);
+  pcsTela.set(vid, pc);
+  meuStream.getTracks().forEach((t) => pc.addTrack(t, meuStream));
+  pc.onicecandidate = (e) => e.candidate && enviarTela({ tipo: "ice", para: vid, cand: e.candidate.toJSON() });
+  pc.onconnectionstatechange = () => {
+    if (["failed", "closed"].includes(pc.connectionState) && pcsTela.get(vid) === pc) pcsTela.delete(vid);
+    desenharTela();
+  };
+  try {
+    for (const s of pc.getSenders()) {
+      if (s.track && s.track.kind === "video") {
+        const par = s.getParameters();
+        par.encodings = par.encodings && par.encodings.length ? par.encodings : [{}];
+        par.encodings[0].maxBitrate = 2500000;
+        await s.setParameters(par).catch(() => {});
+      }
+    }
+    await pc.setLocalDescription(await pc.createOffer());
+    enviarTela({ tipo: "oferta", para: vid, sdp: pc.localDescription.toJSON() });
+  } catch (e) {
+    console.warn("oferta falhou", e);
+  }
+}
+
+async function assistirTela() {
+  if (!telaNoAr || meuStream || pcVendo) return;
+  telaEspera.hidden = false;
+  telaEspera.textContent = "Conectando…";
+  const pc = new RTCPeerConnection(ICE);
+  pcVendo = pc;
+  gelosPendentes = [];
+  pc.ontrack = (e) => {
+    telaVideo.srcObject = e.streams[0];
+    telaVideo.muted = false;
+    telaVideo.play().catch(() => { telaVideo.muted = true; telaVideo.play().catch(() => {}); });
+  };
+  pc.onicecandidate = (e) => e.candidate && telaNoAr && enviarTela({ tipo: "ice", para: telaNoAr.hostId, cand: e.candidate.toJSON() });
+  pc.onconnectionstatechange = () => {
+    if (pc !== pcVendo) return;
+    if (pc.connectionState === "connected") {
+      clearTimeout(limiteConexao);
+      telaEspera.hidden = true;
+    } else if (pc.connectionState === "failed") {
+      falhaAoAssistir();
+    } else if (pc.connectionState === "disconnected") {
+      setTimeout(() => { if (pc === pcVendo && pc.connectionState !== "connected") falhaAoAssistir(); }, 6000);
+    }
+  };
+  clearTimeout(limiteConexao);
+  limiteConexao = setTimeout(() => { if (pc === pcVendo && pc.connectionState !== "connected") falhaAoAssistir(); }, 20000);
+  desenharTela();
+  enviarTela({ tipo: "assistir", para: telaNoAr.hostId });
+}
+
+function falhaAoAssistir() {
+  const havia = !!pcVendo;
+  sairDaTela(true);
+  if (havia) mostrarToast("Não consegui conectar na transmissão. Sua rede pode estar bloqueando.", 6000);
+}
+
+async function aoSinalTela(p) {
+  if (!usuario || !p || p.de === usuario.id) return;
+  if (p.para && p.para !== usuario.id) return;
+  switch (p.tipo) {
+    case "inicio":
+      if (meuStream) return;
+      telaNoAr = { hostId: p.de, nome: p.nome || nomeDe(p.de), visto: Date.now() };
+      desenharTela();
+      break;
+    case "fim":
+      if (telaNoAr && telaNoAr.hostId === p.de) {
+        const vendo = !!pcVendo;
+        fecharConexaoVendo();
+        telaNoAr = null;
+        desenharTela();
+        if (vendo) mostrarToast("A transmissão acabou.");
+      }
+      break;
+    case "quem":
+      if (meuStream) enviarTela({ tipo: "inicio", nome: usuario.nome });
+      break;
+    case "assistir":
+      atenderEspectador(p.de);
+      break;
+    case "oferta": {
+      const pc = pcVendo;
+      if (!pc || !telaNoAr || telaNoAr.hostId !== p.de) return;
+      await pc.setRemoteDescription(p.sdp);
+      for (const c of gelosPendentes) await pc.addIceCandidate(c).catch(() => {});
+      gelosPendentes = [];
+      await pc.setLocalDescription(await pc.createAnswer());
+      enviarTela({ tipo: "resposta", para: p.de, sdp: pc.localDescription.toJSON() });
+      break;
+    }
+    case "resposta": {
+      const pc = pcsTela.get(p.de);
+      if (pc) await pc.setRemoteDescription(p.sdp).catch(() => {});
+      break;
+    }
+    case "ice": {
+      if (meuStream) {
+        const pc = pcsTela.get(p.de);
+        if (pc) await pc.addIceCandidate(p.cand).catch(() => {});
+      } else if (pcVendo) {
+        if (pcVendo.remoteDescription) await pcVendo.addIceCandidate(p.cand).catch(() => {});
+        else gelosPendentes.push(p.cand);
+      }
+      break;
+    }
+    case "sair":
+      if (pcsTela.has(p.de)) {
+        try { pcsTela.get(p.de).close(); } catch {}
+        pcsTela.delete(p.de);
+        desenharTela();
+      }
+      break;
+  }
+}
+
+btnTela.addEventListener("click", () => (meuStream ? pararTransmissao() : iniciarTransmissao()));
+btnAssistir.addEventListener("click", assistirTela);
+telaFechar.addEventListener("click", () => (meuStream ? pararTransmissao() : sairDaTela(true)));
+telaCheia.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (telaVideo.requestFullscreen) telaVideo.requestFullscreen().catch(() => {});
+});
+window.addEventListener("pagehide", () => {
+  if (meuStream) enviarTela({ tipo: "fim" });
+  else if (pcVendo && telaNoAr) enviarTela({ tipo: "sair", para: telaNoAr.hostId });
+});
+// se o transmissor sumir sem avisar (fechou a aba, caiu a internet), o aviso expira
+setInterval(() => {
+  if (telaNoAr && !meuStream && Date.now() - telaNoAr.visto > 25000) {
+    fecharConexaoVendo();
+    telaNoAr = null;
+    desenharTela();
+  }
+}, 5000);
+
 /* ---------- Realtime + presença ---------- */
 function assinarCanal() {
   if (canal) db.removeChannel(canal);
@@ -1233,9 +1490,11 @@ function assinarCanal() {
       enquetes.set(payload.new.id, { ...antiga, ...payload.new });
       atualizarCartaoEnquete(payload.new.id);
     })
+    .on("broadcast", { event: "tela" }, ({ payload }) => aoSinalTela(payload))
     .subscribe(async (status) => {
       if (status === "SUBSCRIBED") {
         await canal.track({ nome: usuario.nome, em: new Date().toISOString() });
+        enviarTela({ tipo: "quem" });
       }
     });
 }
