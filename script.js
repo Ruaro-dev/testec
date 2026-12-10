@@ -120,6 +120,36 @@ const enqCancelar = $("enq-cancelar");
 const enqCriar = $("enq-criar");
 const toast = $("toast");
 const btnTela = $("btn-tela");
+const btnTruco = $("btn-truco");
+const faixaTruco = $("faixa-truco");
+const faixaTrucoTexto = $("faixa-truco-texto");
+const btnTrucoVoltar = $("btn-truco-voltar");
+const modalTrucoSalas = $("modal-truco-salas");
+const trucoCriarBtn = $("truco-criar");
+const trucoListaSalas = $("truco-lista-salas");
+const trucoSalasVazio = $("truco-salas-vazio");
+const trucoSalasFechar = $("truco-salas-fechar");
+const trucoMesaEl = $("truco-mesa");
+const trucoPlacarA = $("truco-placar-a");
+const trucoPlacarB = $("truco-placar-b");
+const trucoSairBtn = $("truco-sair");
+const trucoEspera = $("truco-espera");
+const trucoContagem = $("truco-contagem");
+const trucoEsperaNomes = $("truco-espera-nomes");
+const trucoComecarBtn = $("truco-comecar");
+const trucoTabuleiro = $("truco-tabuleiro");
+const trucoJogTopo = $("truco-jog-topo");
+const trucoJogEsq = $("truco-jog-esq");
+const trucoJogDir = $("truco-jog-dir");
+const trucoJogEu = $("truco-jog-eu");
+const trucoCartaVira = $("truco-carta-vira");
+const trucoMesaCartas = $("truco-mesa-cartas");
+const trucoAviso = $("truco-aviso");
+const trucoMinhasCartasEl = $("truco-minhas-cartas");
+const trucoAcoes = $("truco-acoes");
+const trucoFim = $("truco-fim");
+const trucoFimTexto = $("truco-fim-texto");
+const trucoFimFechar = $("truco-fim-fechar");
 const faixaTela = $("faixa-tela");
 const faixaTexto = $("faixa-texto");
 const btnAssistir = $("btn-assistir");
@@ -469,6 +499,7 @@ btnSair.addEventListener("click", async () => {
 
 function encerrarChat() {
   limparTelaTudo();
+  limparTrucoTudo();
   if (canal) {
     db.removeChannel(canal);
     canal = null;
@@ -555,6 +586,8 @@ async function iniciarChat() {
   atualizarCabecalho();
   await carregarMensagens();
   assinarCanal();
+  await carregarTruco();
+  assinarTrucoGlobal();
   marcarLida("grupo");
   inputTexto.focus();
 }
@@ -712,6 +745,7 @@ function atualizarCabecalho() {
   if (!usuario) return;
   btnEnquete.hidden = conversa !== "grupo"; // enquete só existe no grupo
   btnTela.hidden = !suportaTela || (conversa !== "grupo" && !meuStream);
+  btnTruco.hidden = conversa !== "grupo";
   topoAvatar.replaceChildren();
   const qtdOnline = perfis.filter((p) => estaOnline(p.id)).length;
 
@@ -2288,10 +2322,408 @@ enqCriar.addEventListener("click", async () => {
   }
 });
 
+/* ---------- Truco (4 jogadores, 2 duplas) ---------- */
+const NAIPE_SIMBOLO = { O: "♦", E: "♠", C: "♥", P: "♣" };
+const NAIPE_VERMELHO = { O: 1, C: 1 };
+const ORDEM_VALOR = ["4", "5", "6", "7", "Q", "J", "K", "A", "2", "3"];
+const ORDEM_NAIPE = ["O", "E", "C", "P"];
+
+let trucoCanal = null;
+let trucoSalas = new Map(); // id -> row completa da sala
+let trucoJogadores = new Map(); // sala_id -> [{sala_id,user_id,posicao,equipe}]
+let trucoSalaAtual = null; // id da sala em que estou
+let trucoMinhasCartas = [];
+let trucoUltimaMaoCarregada = null;
+let trucoCarregandoMao = false;
+
+function cartaValor(c) { return c.slice(0, -1); }
+function cartaNaipe(c) { return c.slice(-1); }
+function cartaForca(c, manilha) {
+  const v = cartaValor(c), n = cartaNaipe(c);
+  if (v === manilha) return 100 + ORDEM_NAIPE.indexOf(n);
+  return ORDEM_VALOR.indexOf(v);
+}
+function minhaPosicao(salaId) {
+  const jogs = trucoJogadores.get(salaId) || [];
+  return jogs.find((j) => j.user_id === usuario.id)?.posicao;
+}
+function jogadorNaPosicao(salaId, pos) {
+  const jogs = trucoJogadores.get(salaId) || [];
+  return jogs.find((j) => j.posicao === ((pos % 4) + 4) % 4);
+}
+
+function elementoCarta(c, { manilha = null, virada = false } = {}) {
+  const el = document.createElement("div");
+  el.className = "truco-carta" + (virada ? " virada" : "");
+  if (!virada && c) {
+    const n = cartaNaipe(c);
+    el.classList.add(NAIPE_VERMELHO[n] ? "vermelha" : "preta");
+    if (manilha && cartaValor(c) === manilha) el.classList.add("manilha");
+    el.innerHTML = `<span class="truco-carta-valor">${cartaValor(c)}</span><span class="truco-carta-naipe">${NAIPE_SIMBOLO[n]}</span>`;
+  }
+  return el;
+}
+
+function limparTrucoTudo() {
+  if (trucoCanal) { db.removeChannel(trucoCanal); trucoCanal = null; }
+  trucoSalas = new Map();
+  trucoJogadores = new Map();
+  trucoSalaAtual = null;
+  trucoMinhasCartas = [];
+  trucoUltimaMaoCarregada = null;
+  faixaTruco.hidden = true;
+  trucoMesaEl.hidden = true;
+  modalTrucoSalas.hidden = true;
+}
+
+async function carregarTruco() {
+  const { data: salas } = await db.from("truco_salas").select().in("status", ["esperando", "jogando"]);
+  (salas || []).forEach((s) => trucoSalas.set(s.id, s));
+  const ids = (salas || []).map((s) => s.id);
+  if (ids.length) {
+    const { data: jogs } = await db.from("truco_jogadores").select().in("sala_id", ids);
+    (jogs || []).forEach((j) => {
+      if (!trucoJogadores.has(j.sala_id)) trucoJogadores.set(j.sala_id, []);
+      trucoJogadores.get(j.sala_id).push(j);
+    });
+  }
+  const minha = [...trucoJogadores.entries()].find(([, js]) => js.some((j) => j.user_id === usuario.id));
+  if (minha) trucoSalaAtual = minha[0];
+  atualizarFaixaTruco();
+}
+
+function assinarTrucoGlobal() {
+  if (trucoCanal) db.removeChannel(trucoCanal);
+  trucoCanal = db
+    .channel("truco-geral")
+    .on("postgres_changes", { event: "*", schema: "public", table: "truco_salas" }, (payload) => {
+      if (payload.eventType === "DELETE") {
+        trucoSalas.delete(payload.old.id);
+        trucoJogadores.delete(payload.old.id);
+        if (trucoSalaAtual === payload.old.id) { trucoSalaAtual = null; trucoMesaEl.hidden = true; }
+      } else {
+        trucoSalas.set(payload.new.id, payload.new);
+      }
+      renderizarTudoTruco();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "truco_jogadores" }, (payload) => {
+      const salaId = (payload.new || payload.old).sala_id;
+      if (!trucoJogadores.has(salaId)) trucoJogadores.set(salaId, []);
+      const lista = trucoJogadores.get(salaId);
+      if (payload.eventType === "INSERT") {
+        if (!lista.some((j) => j.user_id === payload.new.user_id)) lista.push(payload.new);
+        if (payload.new.user_id === usuario.id) trucoSalaAtual = salaId;
+      } else if (payload.eventType === "DELETE") {
+        const i = lista.findIndex((j) => j.user_id === payload.old.user_id);
+        if (i >= 0) lista.splice(i, 1);
+        if (payload.old.user_id === usuario.id && trucoSalaAtual === salaId) {
+          trucoSalaAtual = null;
+          trucoMesaEl.hidden = true;
+        }
+      }
+      renderizarTudoTruco();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "truco_maos", filter: `user_id=eq.${usuario.id}` }, (payload) => {
+      if (payload.new && payload.new.sala_id === trucoSalaAtual) {
+        trucoMinhasCartas = payload.new.cartas || [];
+        trucoUltimaMaoCarregada = trucoSalas.get(trucoSalaAtual)?.numero_mao ?? trucoUltimaMaoCarregada;
+        renderizarTudoTruco();
+      }
+    })
+    .subscribe();
+}
+
+function renderizarTudoTruco() {
+  atualizarFaixaTruco();
+  if (!modalTrucoSalas.hidden) renderizarListaSalasTruco();
+  if (!trucoMesaEl.hidden) renderizarMesaTruco();
+}
+
+function atualizarFaixaTruco() {
+  const dentroDaMesa = !trucoMesaEl.hidden;
+  faixaTruco.hidden = !(trucoSalaAtual && !dentroDaMesa);
+  if (trucoSalaAtual) {
+    const sala = trucoSalas.get(trucoSalaAtual);
+    faixaTrucoTexto.textContent = sala && sala.status === "jogando" ? "Você está numa partida de truco" : "Você está numa sala de truco esperando jogadores";
+  }
+}
+
+/* --- lista de salas --- */
+function abrirTrucoSalas() {
+  renderizarListaSalasTruco();
+  modalTrucoSalas.hidden = false;
+}
+function fecharTrucoSalas() { modalTrucoSalas.hidden = true; }
+
+function renderizarListaSalasTruco() {
+  trucoListaSalas.innerHTML = "";
+  const abertas = [...trucoSalas.values()].filter((s) => s.status === "esperando" && s.id !== trucoSalaAtual);
+  trucoCriarBtn.hidden = !!trucoSalaAtual;
+  trucoSalasVazio.hidden = abertas.length > 0;
+  abertas.forEach((s) => {
+    const jogs = trucoJogadores.get(s.id) || [];
+    const linha = document.createElement("div");
+    linha.className = "truco-item-sala";
+    const nomes = jogs.map((j) => nomeDe(j.user_id)).join(", ") || "—";
+    linha.innerHTML = `<div><strong>Sala de ${nomeDe(s.criada_por)}</strong><span class="truco-item-sub">${jogs.length}/4 · ${nomes}</span></div>`;
+    const botao = document.createElement("button");
+    botao.type = "button";
+    botao.className = "btn-sec";
+    botao.textContent = "Entrar";
+    botao.disabled = !!trucoSalaAtual;
+    botao.addEventListener("click", () => entrarSalaTruco(s.id));
+    linha.appendChild(botao);
+    trucoListaSalas.appendChild(linha);
+  });
+}
+
+async function criarSalaTruco() {
+  trucoCriarBtn.disabled = true;
+  try {
+    const { data, error } = await db.rpc("truco_criar_sala");
+    if (error) throw error;
+    trucoSalaAtual = data;
+    if (!trucoSalas.has(data)) {
+      const { data: sala } = await db.from("truco_salas").select().eq("id", data);
+      if (sala && sala[0]) trucoSalas.set(data, sala[0]);
+      const { data: jogs } = await db.from("truco_jogadores").select().eq("sala_id", data);
+      trucoJogadores.set(data, jogs || []);
+    }
+    fecharTrucoSalas();
+    abrirMesaTruco();
+  } catch (err) {
+    mostrarToast(err.message || "Não foi possível criar a sala.");
+  } finally {
+    trucoCriarBtn.disabled = false;
+  }
+}
+
+async function entrarSalaTruco(salaId) {
+  try {
+    const { error } = await db.rpc("truco_entrar", { p_sala: salaId });
+    if (error) throw error;
+    trucoSalaAtual = salaId;
+    fecharTrucoSalas();
+    abrirMesaTruco();
+  } catch (err) {
+    mostrarToast(err.message || "Não foi possível entrar na sala.");
+  }
+}
+
+/* --- mesa / tabuleiro --- */
+function abrirMesaTruco() {
+  if (!trucoSalaAtual) return;
+  trucoFim.hidden = true;
+  trucoMesaEl.hidden = false;
+  renderizarMesaTruco();
+}
+function fecharMesaTruco() {
+  trucoMesaEl.hidden = true;
+  atualizarFaixaTruco();
+}
+
+async function sairDaSalaTruco() {
+  const sala = trucoSalas.get(trucoSalaAtual);
+  if (!sala) { fecharMesaTruco(); return; }
+  if (sala.status === "jogando" && !confirm("Sair agora faz sua dupla perder a partida. Quer mesmo sair?")) return;
+  try {
+    await db.rpc("truco_abandonar", { p_sala: trucoSalaAtual });
+  } catch (err) {
+    mostrarToast(err.message || "Não foi possível sair.");
+    return;
+  }
+  trucoSalaAtual = null;
+  fecharMesaTruco();
+}
+
+async function comecarTruco() {
+  trucoComecarBtn.disabled = true;
+  try {
+    const { error } = await db.rpc("truco_iniciar", { p_sala: trucoSalaAtual });
+    if (error) throw error;
+  } catch (err) {
+    mostrarToast(err.message || "Não foi possível começar.");
+  } finally {
+    trucoComecarBtn.disabled = false;
+  }
+}
+
+async function carregarMinhaMaoTruco(salaId, numeroMao) {
+  if (trucoCarregandoMao) return;
+  trucoCarregandoMao = true;
+  try {
+    const { data } = await db.from("truco_maos").select().eq("sala_id", salaId).eq("user_id", usuario.id);
+    trucoMinhasCartas = (data && data[0] && data[0].cartas) || [];
+    trucoUltimaMaoCarregada = numeroMao;
+    renderizarMesaTruco();
+  } finally {
+    trucoCarregandoMao = false;
+  }
+}
+
+function renderizarJogador(el, salaId, posicao, { destaqueVez = false } = {}) {
+  const jog = jogadorNaPosicao(salaId, posicao);
+  el.innerHTML = "";
+  if (!jog) { el.textContent = "—"; return; }
+  const sala = trucoSalas.get(salaId);
+  const avatar = avatarDe(jog.user_id, "truco-av");
+  const nome = document.createElement("span");
+  nome.textContent = nomeDe(jog.user_id) + (jog.user_id === usuario.id ? " (você)" : "");
+  const equipe = document.createElement("small");
+  equipe.className = "truco-equipe-" + jog.equipe.toLowerCase();
+  equipe.textContent = "Dupla " + jog.equipe;
+  el.append(avatar, nome, equipe);
+  el.classList.toggle("truco-vez", destaqueVez && sala && sala.vez === jog.user_id && sala.status === "jogando");
+}
+
+function renderizarMesaTruco() {
+  const sala = trucoSalas.get(trucoSalaAtual);
+  if (!sala) { fecharMesaTruco(); return; }
+
+  trucoPlacarA.textContent = sala.placar_a;
+  trucoPlacarB.textContent = sala.placar_b;
+  const jogs = trucoJogadores.get(trucoSalaAtual) || [];
+
+  if (sala.status === "esperando") {
+    trucoEspera.hidden = false;
+    trucoTabuleiro.hidden = true;
+    trucoFim.hidden = true;
+    trucoContagem.textContent = jogs.length;
+    trucoEsperaNomes.innerHTML = "";
+    jogs.sort((a, b) => a.posicao - b.posicao).forEach((j) => {
+      const linha = document.createElement("div");
+      linha.className = "truco-espera-item";
+      linha.append(avatarDe(j.user_id, "truco-av"), Object.assign(document.createElement("span"), { textContent: nomeDe(j.user_id) }));
+      trucoEsperaNomes.appendChild(linha);
+    });
+    trucoComecarBtn.hidden = jogs.length !== 4;
+    return;
+  }
+
+  if (sala.status === "encerrada") {
+    trucoTabuleiro.hidden = true;
+    trucoEspera.hidden = true;
+    trucoFim.hidden = false;
+    const minhaEquipe = jogs.find((j) => j.user_id === usuario.id)?.equipe;
+    const ganhei = sala.vencedor === minhaEquipe;
+    trucoFimTexto.textContent = `Dupla ${sala.vencedor} venceu (${sala.placar_a} × ${sala.placar_b})` + (minhaEquipe ? ganhei ? " — vocês ganharam!" : " — não foi dessa vez." : "");
+    return;
+  }
+
+  // jogando
+  trucoEspera.hidden = true;
+  trucoFim.hidden = true;
+  trucoTabuleiro.hidden = false;
+
+  const p = minhaPosicao(trucoSalaAtual);
+  if (p == null) return;
+  renderizarJogador(trucoJogEu, trucoSalaAtual, p, { destaqueVez: true });
+  renderizarJogador(trucoJogDir, trucoSalaAtual, p + 1, { destaqueVez: true });
+  renderizarJogador(trucoJogTopo, trucoSalaAtual, p + 2, { destaqueVez: true });
+  renderizarJogador(trucoJogEsq, trucoSalaAtual, p + 3, { destaqueVez: true });
+
+  trucoCartaVira.replaceChildren(elementoCarta(sala.vira));
+
+  trucoMesaCartas.innerHTML = "";
+  (sala.mesa || []).forEach((jogada) => {
+    const bloco = document.createElement("div");
+    bloco.className = "truco-mesa-jogada";
+    bloco.appendChild(elementoCarta(jogada.carta, { manilha: sala.manilha_valor }));
+    const rotulo = document.createElement("small");
+    rotulo.textContent = nomeDe(jogada.user_id);
+    bloco.appendChild(rotulo);
+    trucoMesaCartas.appendChild(bloco);
+  });
+
+  if (trucoUltimaMaoCarregada !== sala.numero_mao) {
+    carregarMinhaMaoTruco(trucoSalaAtual, sala.numero_mao);
+  }
+
+  const minhaVez = sala.vez === usuario.id && !sala.aguardando_resposta;
+  trucoMinhasCartasEl.innerHTML = "";
+  trucoMinhasCartas.forEach((c) => {
+    const el = elementoCarta(c, { manilha: sala.manilha_valor });
+    el.classList.add("jogavel");
+    el.tabIndex = 0;
+    if (!minhaVez) el.classList.add("desabilitada");
+    else el.addEventListener("click", () => jogarCartaTruco(c));
+    trucoMinhasCartasEl.appendChild(el);
+  });
+
+  trucoAcoes.innerHTML = "";
+  const minhaEquipe = jogs.find((j) => j.user_id === usuario.id)?.equipe;
+  const equipePedido = sala.pedido_por ? jogs.find((j) => j.user_id === sala.pedido_por)?.equipe : null;
+
+  if (sala.aguardando_resposta) {
+    if (equipePedido && equipePedido !== minhaEquipe) {
+      trucoAviso.textContent = `${nomeDe(sala.pedido_por)} pediu ${rotuloValor(sala.valor_pedido)}!`;
+      const aceitar = botaoAcao("Aceitar", () => responderTruco("aceitar"));
+      const correr = botaoAcao("Correr", () => responderTruco("correr"));
+      trucoAcoes.append(aceitar, correr);
+      if (sala.valor_pedido < 12) trucoAcoes.appendChild(botaoAcao("Aumentar para " + rotuloValor(proximoValor(sala.valor_pedido)), () => responderTruco("aumentar")));
+    } else {
+      trucoAviso.textContent = `Pediu ${rotuloValor(sala.valor_pedido)}. Esperando resposta…`;
+    }
+  } else if (minhaVez) {
+    trucoAviso.textContent = "Sua vez — jogue uma carta.";
+    const prox = proximoValor(sala.valor_atual);
+    if (prox) trucoAcoes.appendChild(botaoAcao("Pedir " + rotuloValor(prox), () => pedirTruco(prox)));
+  } else {
+    trucoAviso.textContent = `Vez de ${nomeDe(sala.vez)}.`;
+  }
+}
+
+function botaoAcao(texto, aoClicar) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn-sec";
+  b.textContent = texto;
+  b.addEventListener("click", aoClicar);
+  return b;
+}
+function rotuloValor(v) { return { 1: "truco", 3: "truco", 6: "seis", 9: "nove", 12: "doze" }[v] || v; }
+function proximoValor(v) { return { 1: 3, 3: 6, 6: 9, 9: 12 }[v] || null; }
+
+async function jogarCartaTruco(carta) {
+  try {
+    const { error } = await db.rpc("truco_jogar", { p_sala: trucoSalaAtual, p_carta: carta });
+    if (error) throw error;
+  } catch (err) {
+    mostrarToast(err.message || "Jogada inválida.");
+  }
+}
+async function pedirTruco(valor) {
+  try {
+    const { error } = await db.rpc("truco_pedir", { p_sala: trucoSalaAtual, p_valor: valor });
+    if (error) throw error;
+  } catch (err) {
+    mostrarToast(err.message || "Não foi possível pedir.");
+  }
+}
+async function responderTruco(acao) {
+  try {
+    const { error } = await db.rpc("truco_responder", { p_sala: trucoSalaAtual, p_acao: acao });
+    if (error) throw error;
+  } catch (err) {
+    mostrarToast(err.message || "Não foi possível responder.");
+  }
+}
+
+btnTruco.addEventListener("click", abrirTrucoSalas);
+trucoSalasFechar.addEventListener("click", fecharTrucoSalas);
+trucoCriarBtn.addEventListener("click", criarSalaTruco);
+trucoSairBtn.addEventListener("click", sairDaSalaTruco);
+trucoComecarBtn.addEventListener("click", comecarTruco);
+trucoFimFechar.addEventListener("click", () => { trucoSalaAtual = null; fecharMesaTruco(); });
+btnTrucoVoltar.addEventListener("click", abrirMesaTruco);
+modalTrucoSalas.addEventListener("click", (e) => { if (e.target === modalTrucoSalas) fecharTrucoSalas(); });
+trucoMesaEl.addEventListener("click", (e) => { if (e.target === trucoMesaEl && trucoSalas.get(trucoSalaAtual)?.status !== "jogando") fecharMesaTruco(); });
+
 /* ---------- Atalhos e sessão ---------- */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!modalEnquete.hidden) fecharEnquete();
+  else if (!modalTrucoSalas.hidden) fecharTrucoSalas();
   else if (!modalPerfil.hidden) fecharPerfil();
   else if (!painelFig.hidden) fecharPainelFig();
   else fecharLateral();

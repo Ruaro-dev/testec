@@ -666,3 +666,53 @@ select#enq-prazo{width:100%;padding:10px 12px;border-radius:10px;border:1px soli
 .tela-palco video{width:100%;height:100%;object-fit:contain;background:#000}
 .tela-espera{position:absolute;inset:0;display:grid;place-items:center;color:#fff;background:rgba(0,0,0,.55)}
 .tela-espera[hidden]{display:none}
+
+/* ===== Truco ===== */
+.faixa-truco{background:rgba(124,140,255,.16);border-bottom-color:rgba(124,140,255,.35)}
+.faixa-truco .ponto-ao-vivo{background:#7c8cff}
+.faixa-truco .btn-assistir{background:linear-gradient(135deg,#7c8cff,#5b6bff)}
+.truco-lista-salas{display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;margin:12px 0}
+.truco-item-sala{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(255,255,255,.05)}
+.truco-item-sala strong{display:block;font-size:.92rem}
+.truco-item-sub{display:block;font-size:.76rem;opacity:.65;margin-top:2px}
+.vazio-chat{text-align:center;opacity:.6;font-size:.85rem;padding:10px 0}
+.truco-mesa-cartao{width:min(640px,94vw);max-width:94vw}
+.truco-topo{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.truco-topo strong{font-size:1.1rem}
+.truco-placar{flex:1;text-align:center;font-weight:700;font-size:1.1rem;letter-spacing:.03em}
+.truco-espera-nomes{display:flex;flex-direction:column;gap:8px;margin:14px 0}
+.truco-espera-item{display:flex;align-items:center;gap:10px;font-size:.92rem}
+.truco-av{width:32px;height:32px;flex:none;font-size:14px}
+.truco-tabuleiro{display:flex;flex-direction:column;gap:10px}
+.truco-jogador{display:flex;align-items:center;gap:8px;font-size:.85rem;padding:5px 9px;border-radius:999px;background:rgba(255,255,255,.05);width:fit-content}
+.truco-jogador small{opacity:.6;font-weight:400}
+.truco-jogador.truco-vez{background:rgba(124,140,255,.25);box-shadow:0 0 0 1px #7c8cff66}
+.truco-topo-lado{display:flex;justify-content:center}
+.truco-meio{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:150px}
+.truco-esq-lado,.truco-dir-lado{display:flex}
+.truco-centro{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px}
+.truco-vira{display:flex;flex-direction:column;align-items:center;gap:3px}
+.truco-vira-rotulo{font-size:.68rem;opacity:.6;text-transform:uppercase;letter-spacing:.06em}
+.truco-carta{width:46px;height:64px;border-radius:7px;background:#fdfdfd;color:#222;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;box-shadow:0 3px 8px rgba(0,0,0,.35);flex:none}
+.truco-carta.vermelha{color:#d6273a}
+.truco-carta.preta{color:#1a1a1a}
+.truco-carta.manilha{outline:2px solid #ffd166;outline-offset:-2px}
+.truco-carta.virada{background:linear-gradient(135deg,#5b6bff,#2f2f6b)}
+.truco-carta-mini{width:38px;height:54px;font-size:.78rem}
+.truco-carta-valor{font-size:1.05rem;line-height:1}
+.truco-carta-naipe{font-size:1.1rem;line-height:1}
+.truco-mesa-cartas{display:flex;gap:10px;min-height:70px;align-items:flex-start;flex-wrap:wrap;justify-content:center}
+.truco-mesa-jogada{display:flex;flex-direction:column;align-items:center;gap:3px}
+.truco-mesa-jogada small{font-size:.68rem;opacity:.65}
+.truco-aviso{font-size:.85rem;opacity:.85;text-align:center;min-height:1.1em}
+.truco-baixo-lado{display:flex;flex-direction:column;align-items:center;gap:8px}
+.truco-minhas-cartas{display:flex;gap:10px}
+.truco-carta.jogavel{cursor:pointer;transition:transform .15s}
+.truco-carta.jogavel:hover{transform:translateY(-6px)}
+.truco-carta.desabilitada{opacity:.55;cursor:default}
+.truco-carta.desabilitada:hover{transform:none}
+.truco-acoes{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.truco-equipe-a{color:#7c8cff}
+.truco-equipe-b{color:#ff9f5b}
+.truco-fim{text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center;padding:20px 0}
+.truco-fim strong{font-size:1.1rem}
