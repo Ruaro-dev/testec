@@ -92,6 +92,12 @@ const btnFigurinha = $("btn-figurinha");
 const inputTexto = $("input-texto");
 const btnEnviar = $("btn-enviar");
 const modalPerfil = $("modal-perfil");
+const btnNomeGrupo = $("btn-nome-grupo");
+const modalGrupo = $("modal-grupo");
+const grupoNomeInput = $("grupo-nome");
+const grupoErro = $("grupo-erro");
+const grupoCancelar = $("grupo-cancelar");
+const grupoSalvar = $("grupo-salvar");
 const perfilFotoBtn = $("perfil-foto-btn");
 const perfilAvatar = $("perfil-avatar");
 const perfilArquivo = $("perfil-arquivo");
@@ -233,6 +239,7 @@ async function checarServidor() {
 /* ---------- Estado ---------- */
 let usuario = null;             // { id, nome, login }
 let perfis = [];                // [{ id, nome, foto_path }]
+let nomeGrupo = "Grupo";        // vem da tabela chat_config (id = 1)
 const perfilPorId = new Map();
 let online = new Set();
 let conversa = "grupo";         // "grupo" ou id do outro usuário
@@ -546,13 +553,67 @@ async function carregarPerfis() {
   await preAssinar(perfis.map((p) => p.foto_path));
 }
 
+async function carregarNomeGrupo() {
+  const { data, error } = await db.from("chat_config").select("nome").eq("id", 1).maybeSingle();
+  if (error) return console.error(error);
+  if (data?.nome) nomeGrupo = data.nome;
+}
+
+function aplicarNomeGrupo(novo) {
+  if (!novo || novo === nomeGrupo) return false;
+  nomeGrupo = novo;
+  renderizarLateral();
+  atualizarCabecalho();
+  return true;
+}
+
+function abrirNomeGrupo() {
+  grupoNomeInput.value = nomeGrupo;
+  grupoErro.hidden = true;
+  grupoSalvar.disabled = false;
+  modalGrupo.hidden = false;
+  grupoNomeInput.focus();
+  grupoNomeInput.select();
+}
+
+function fecharNomeGrupo() {
+  modalGrupo.hidden = true;
+}
+
+async function salvarNomeGrupo() {
+  const novo = grupoNomeInput.value.trim().replace(/\s+/g, " ");
+  if (!novo) {
+    grupoErro.textContent = "Digite um nome para o grupo.";
+    grupoErro.hidden = false;
+    return;
+  }
+  if (novo === nomeGrupo) return fecharNomeGrupo();
+
+  grupoSalvar.disabled = true;
+  const { error } = await db
+    .from("chat_config")
+    .update({ nome: novo, updated_at: new Date().toISOString() })
+    .eq("id", 1);
+  grupoSalvar.disabled = false;
+
+  if (error) {
+    console.error(error);
+    grupoErro.textContent = `Não foi possível salvar: ${error.message}`;
+    grupoErro.hidden = false;
+    return;
+  }
+  aplicarNomeGrupo(novo);
+  fecharNomeGrupo();
+  mostrarToast("Nome do grupo alterado.");
+}
+
 async function iniciarChat() {
   const { data: sessao } = await db.auth.getSession();
   const user = sessao?.session?.user;
   if (!user) return encerrarChat();
 
   try {
-    await carregarPerfis();
+    await Promise.all([carregarPerfis(), carregarNomeGrupo()]);
   } catch (error) {
     console.error(error);
     erroLogin(`Erro ao carregar o grupo: ${error.message}`);
@@ -703,7 +764,7 @@ function renderizarLateral() {
     criarItem({
       ativa: conversa === "grupo",
       avatar: iconeGrupo(),
-      nome: "Grupo",
+      nome: nomeGrupo,
       status: `${perfis.length} membros · ${qtdOnline} online`,
       ligado: null,
       badge: naoLidas.grupo || 0,
@@ -746,12 +807,13 @@ function atualizarCabecalho() {
   btnEnquete.hidden = conversa !== "grupo"; // enquete só existe no grupo
   btnTela.hidden = !suportaTela || (conversa !== "grupo" && !meuStream);
   btnTruco.hidden = conversa !== "grupo";
+  btnNomeGrupo.hidden = conversa !== "grupo";
   topoAvatar.replaceChildren();
   const qtdOnline = perfis.filter((p) => estaOnline(p.id)).length;
 
   if (conversa === "grupo") {
     topoAvatar.appendChild(iconeGrupo());
-    topoTitulo.textContent = "Grupo";
+    topoTitulo.textContent = nomeGrupo;
     topoSub.textContent = `${perfis.length} membros · ${qtdOnline} online`;
     inputTexto.placeholder = "Escreva uma mensagem…";
     vazioTitulo.textContent = "Nenhuma mensagem ainda";
@@ -1502,6 +1564,11 @@ function assinarCanal() {
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_perfis" }, (payload) => {
       aoMudarPerfil(payload.new);
     })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_config" }, (payload) => {
+      if (payload.new?.id === 1 && aplicarNomeGrupo(payload.new.nome)) {
+        mostrarToast(`O grupo agora se chama “${payload.new.nome}”.`);
+      }
+    })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_figurinhas" }, (payload) => {
       if (!figurinhas.some((f) => f.id === payload.new.id)) {
         figurinhas.unshift(payload.new);
@@ -2075,6 +2142,20 @@ function traduzirErroSenha(msg = "") {
   if (/fetch|network/i.test(msg)) return "sem conexão com o servidor.";
   return msg || "erro desconhecido.";
 }
+
+btnNomeGrupo.addEventListener("click", abrirNomeGrupo);
+topoTitulo.addEventListener("click", () => { if (conversa === "grupo") abrirNomeGrupo(); });
+grupoCancelar.addEventListener("click", fecharNomeGrupo);
+grupoSalvar.addEventListener("click", salvarNomeGrupo);
+grupoNomeInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    salvarNomeGrupo();
+  }
+});
+modalGrupo.addEventListener("click", (e) => {
+  if (e.target === modalGrupo) fecharNomeGrupo();
+});
 
 btnPerfil.addEventListener("click", () => abrirPerfil(false));
 btnSenha.addEventListener("click", () => abrirPerfil(true));
@@ -2722,7 +2803,8 @@ trucoMesaEl.addEventListener("click", (e) => { if (e.target === trucoMesaEl && t
 /* ---------- Atalhos e sessão ---------- */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!modalEnquete.hidden) fecharEnquete();
+  if (!modalGrupo.hidden) fecharNomeGrupo();
+  else if (!modalEnquete.hidden) fecharEnquete();
   else if (!modalTrucoSalas.hidden) fecharTrucoSalas();
   else if (!modalPerfil.hidden) fecharPerfil();
   else if (!painelFig.hidden) fecharPainelFig();
@@ -2753,3 +2835,4 @@ db.auth.onAuthStateChange((evento) => {
     console.error(err);
   }
 })();
+

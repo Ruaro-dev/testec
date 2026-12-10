@@ -249,6 +249,9 @@ input:focus, textarea:focus {
 .topo-info { display: flex; flex-direction: column; line-height: 1.25; }
 .topo-info strong { font-size: 18px; font-weight: 800; letter-spacing: -.2px; }
 .topo-sub { font-size: 13px; color: var(--texto-suave); }
+.topo-info { min-width: 0; }
+.topo-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn-nome-grupo { width: 34px; height: 34px; flex: none; margin-left: -6px; }
 
 .btn-icone {
   background: transparent; border: 0; color: var(--texto-suave);
@@ -716,3 +719,4 @@ select#enq-prazo{width:100%;padding:10px 12px;border-radius:10px;border:1px soli
 .truco-equipe-b{color:#ff9f5b}
 .truco-fim{text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center;padding:20px 0}
 .truco-fim strong{font-size:1.1rem}
+
